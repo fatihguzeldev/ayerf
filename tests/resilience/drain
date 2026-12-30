@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""Keep two Linphone calls live while the real scaler retires the higher ordinal."""
+import json
+import os
+import subprocess
+import sys
+import wave
+from array import array
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from time import monotonic, sleep
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "e2e"))
+from customer import Dashboard, speech, wait_for
+from linphone import STATE, Phone
+
+SCALER = "deploy/worker-scaler"
+POOL = "sts/voice-worker"
+LOW, HIGH = "voice-worker-0", "voice-worker-1"
+
+
+def kube(*args, timeout=15):
+    return subprocess.check_output(["kubectl", "-n", "ayerf", *args], text=True, timeout=timeout).strip()
+
+
+def sql(query):
+    return kube("exec", "deploy/postgres", "--", "psql", "-U", "postgres",
+                "-d", "ayerf", "-v", "ON_ERROR_STOP=1", "-Atqc", query)
+
+
+def field(resource, path):
+    return kube("get", resource, "-o", "jsonpath={." + path + "}")
+
+
+def pods():
+    items = json.loads(kube("get", "pods", "-l", "app=voice-worker", "-o", "json"))["items"]
+    # A terminating pod is neither the original running pod nor proof of removal.
+    return {m["name"]: None if m.get("deletionTimestamp") else m["uid"]
+            for m in (p["metadata"] for p in items)}
+
+
+def minimum(n):
+    kube("set", "env", SCALER, f"MIN_WORKERS={n}")
+    kube("rollout", "status", SCALER, "--timeout=120s", timeout=130)
+
+
+def ready(dashboard):
+    return (field(POOL, "spec.replicas") == "2" and dashboard.get("/status")["workers"] == 2
+            and sql("""SELECT count(*) FROM telephony.workers WHERE ready AND NOT draining
+                       AND occupied=0 AND heartbeat>now()-interval '8 seconds'""") == "2")
+
+
+def connected(dashboard, phone, call_id, worker):
+    call = dashboard.get("/calls/" + call_id)
+    if (not phone.connected or call["endedAt"] or call["status"] != "connected"
+            or call["workerId"] != worker or call["epoch"] != 1):
+        raise RuntimeError(f"{call_id} lost its original connection to {worker}")
+
+
+def converse(dashboard, phone, call_id, worker, question):
+    connected(dashboard, phone, call_id, worker)
+    phone.play(question)
+    user = dashboard.turns(call_id, "user")[0]
+    answer = dashboard.turns(call_id, count=2)[1]
+    connected(dashboard, phone, call_id, worker)
+    if user["epoch"] != 1 or answer["epoch"] != 1 or answer["at"] <= user["at"]:
+        raise RuntimeError("missing response from the original assignment")
+    print(f"{worker} on {phone.number}: {user['text']} → {answer['text']}", flush=True)
+
+
+def draining():
+    return sql("""
+        SELECT EXISTS (SELECT FROM telephony.workers w JOIN telephony.calls c
+            ON c.worker_id=w.id AND c.session=w.session
+            WHERE w.id='voice-worker-1' AND w.ready AND w.draining AND NOT w.drained
+              AND w.occupied=1 AND w.heartbeat>now()-interval '8 seconds'
+              AND c.connected AND c.epoch=1 AND NOT c.done)
+    """) == "t"
+
+
+def exercise(dashboard, work):
+    question = speech(work / "hours.wav", "Cumartesi kaça kadar açıksınız?")
+    received = work / "received.wav"
+    original = pods()
+    if set(original) != {LOW, HIGH} or not all(original.values()):
+        raise RuntimeError("expected two stable voice pods")
+    with Phone("1001", record=received) as low, Phone("1002") as high:
+        first = dashboard.incoming(low)
+        second = dashboard.incoming(high)
+        for phone, call_id, worker in ((low, first, LOW), (high, second, HIGH)):
+            dashboard.turns(call_id)
+            connected(dashboard, phone, call_id, worker)
+            print(f"{phone.number} on {worker}: {call_id}", flush=True)
+
+        # Start the scaler's 30-second idle window only after both calls have answered.
+        start = monotonic()
+        minimum(1)
+        sleep(max(0, 30 - (monotonic() - start)))
+        wait_for("higher ordinal draining with its call still assigned", draining, timeout=40)
+        print(f"{HIGH} draining after {monotonic() - start:.1f}s", flush=True)
+        converse(dashboard, high, second, HIGH, question)
+        if not draining() or field(POOL, "spec.replicas") != "2" or pods() != original:
+            raise RuntimeError("worker removed or replaced before its caller hung up")
+        connected(dashboard, low, first, LOW)
+        high.hangup()
+        wait_for("scaler removed only the idle worker", lambda: (
+            field(POOL, "spec.replicas") == "1" and pods() == {LOW: original[LOW]}), timeout=90)
+        print("2 → 1 workers, original lower pod retained", flush=True)
+        converse(dashboard, low, first, LOW, question)
+        sleep(.4)
+        low.hangup()
+
+    with wave.open(str(received), "rb") as audio:
+        # Skip the initial greeting. Check the post-shrink reply at the receiving phone.
+        audio.setpos(max(0, audio.getnframes() - 4 * audio.getframerate()))
+        tail = array("h", audio.readframes(4 * audio.getframerate()))
+        if sum(abs(v) > 250 for v in tail) < 600:
+            raise RuntimeError("Linphone received no speech after scale-down")
+    for call_id in (first, second):
+        wait_for("call completion", lambda: dashboard.get("/calls/" + call_id)["status"] == "completed")
+    print("both calls completed without reassignment, audio received after scale-down", flush=True)
+
+
+def main():
+    os.environ["KUBECONFIG"] = str(STATE / "kubeconfig")
+    if subprocess.run(["pgrep", "-x", "linphone-test"], stdout=subprocess.DEVNULL).returncode == 0:
+        sys.exit("the Linphone test helper is already running")
+    if sql("SELECT count(*) FROM telephony.calls WHERE NOT done") != "0" or not kube(
+            "exec", "deploy/asterisk", "--", "asterisk", "-rx", "core show channels count").startswith("0 active channels"):
+        sys.exit("finish calls and callbacks before testing scale-down")
+    env = {e["name"]: e.get("value") for e in json.loads(field(SCALER, "spec.template.spec.containers[0].env"))}
+    if (field(SCALER, "spec.replicas") != "1" or env["MIN_WORKERS"] != "2"
+            or int(env["WORKER_CAPACITY"]) < 2 or int(env["MAX_SESSIONS"]) < 2
+            or field(POOL, 'spec.template.spec.containers[0].env[?(@.name=="SYNTHETIC")].value') != "false"):
+        sys.exit("use the default two-worker minimum with real models and room for two calls")
+    dashboard = Dashboard()
+    wait_for("two ready workers", lambda: ready(dashboard), timeout=120)
+    try:
+        with TemporaryDirectory(dir=STATE) as work:
+            exercise(dashboard, Path(work))
+    finally:
+        minimum(env["MIN_WORKERS"])
+        wait_for("restored worker pool", lambda: ready(dashboard), timeout=120)
+        print("restored two ready workers", flush=True)
+
+
+if __name__ == "__main__":
+    main()
