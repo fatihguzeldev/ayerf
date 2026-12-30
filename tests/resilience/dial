@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+"""Race one outbound command on both backend pods and answer it once in Linphone."""
+import json
+import os
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from uuid import uuid4
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "e2e"))
+from customer import Dashboard, wait_for
+from linphone import Phone, STATE
+
+
+def kube(*args, stdin=None):
+    return subprocess.check_output(["kubectl", "-n", "ayerf", *args], input=stdin, text=True, timeout=20).strip()
+
+
+def sql(query):
+    return kube("exec", "deploy/postgres", "--", "psql", "-U", "postgres", "-d", "ayerf", "-Atqc", query)
+
+
+def channels():
+    result = kube("exec", "deploy/asterisk", "--", "asterisk", "-rx", "core show channels count")
+    return int(result.split()[0])
+
+
+POST = """
+import { text } from 'node:stream/consumers'
+import { setTimeout } from 'node:timers/promises'
+const [, id, when] = process.argv
+const token = await text(process.stdin)
+await setTimeout(Number(when) - Date.now())
+const start = Date.now()
+const response = await fetch('http://127.0.0.1:3000/api/calls', {
+  method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10000),
+  headers: {Authorization: 'Bearer ' + token, 'Content-Type': 'application/json'},
+  body: JSON.stringify({id, number: '101', target: '1001'})
+})
+if (!response.ok || (await response.json()).id !== id) throw Error('dial failed: ' + response.status)
+console.log(JSON.stringify([start, Date.now()]))
+"""
+
+
+def main():
+    os.environ["KUBECONFIG"] = str(STATE / "kubeconfig")
+    if subprocess.run(["pgrep", "-x", "linphone-test"], stdout=subprocess.DEVNULL).returncode == 0:
+        sys.exit("the Linphone test helper is already running")
+    api = Dashboard()
+    status = api.get("/status")
+    busy = "SELECT count(*) FROM telephony.calls WHERE NOT done OR worker_id IS NOT NULL"
+    if not all(status[k] for k in ("asterisk", "voice", "stt", "llm", "tts", "storage")) or channels() or sql(busy) != "0":
+        sys.exit("this test needs a healthy, idle call center")
+    items = json.loads(kube("get", "pods", "-l", "app=backend", "-o", "json"))["items"]
+    pods = {p["metadata"]["name"] for p in items if not p["metadata"].get("deletionTimestamp")
+            and any(c["type"] == "Ready" and c["status"] == "True" for c in p["status"]["conditions"])}
+    if len(pods) != 2:
+        sys.exit("expected two distinct ready backend pods")
+
+    before = {c["id"] for c in api.get("/calls")}
+    call_id = str(uuid4())
+    path = "/calls/" + call_id
+    with Phone("1001") as phone:
+        # Both pods and PostgreSQL share the VM clock. Exclude kubectl startup skew.
+        when = sql("SELECT floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint + 3000")
+
+        def dial(pod):
+            return json.loads(kube("exec", "-i", pod, "-c", "backend", "--", "node", "--input-type=module",
+                                   "-e", POST, call_id, when, stdin=api.token))
+
+        with ThreadPoolExecutor(2) as pool:
+            starts, ends = zip(*pool.map(dial, pods))
+        if max(starts) >= min(ends):
+            raise RuntimeError("the two HTTP requests did not overlap")
+        print(f"{call_id} accepted by {', '.join(sorted(pods))}, start skew {max(starts)-min(starts)} ms", flush=True)
+        phone.wait_incoming()
+        if channels() != 1 or api.get(path)["transcript"]:
+            raise RuntimeError("expected exactly one ringing channel and no speech before answer")
+        phone.accept()
+        api.turns(call_id)
+        phone.hangup()
+        if sum("IncomingReceived" in line for _, line in phone.events) != 1:
+            raise RuntimeError("expected exactly one incoming call on 1001")
+
+    wait_for("completed call and two recordings", lambda: (
+        (call := api.get(path))["endedAt"] and set(call["recordings"]) == {"caller", "agent"}), timeout=45)
+    call = api.get(path)
+    events = [e["status"] for e in call["events"]]
+    if ({c["id"] for c in api.get("/calls")} - before != {call_id}
+            or call["direction"] != "outbound" or call["status"] != "completed"
+            or call["epoch"] != 1 or events != ["requested", "reserved", "ringing", "answered", "connected", "completed"]):
+        raise RuntimeError(f"unexpected dial history: {events}")
+    wait_for("release of all channels and reservations", lambda: channels() == 0 and sql(busy) == "0")
+    print("one ring, one assignment, one completed call with two tracks, no channels or reservations left")
+
+
+if __name__ == "__main__":
+    main()
