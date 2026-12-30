@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+"""Interrupt playback immediately after a booking. Run against the isolated demo cluster."""
+import json
+import os
+import re
+import subprocess
+import sys
+from datetime import datetime, timedelta
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from time import monotonic
+from zoneinfo import ZoneInfo
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tests/e2e"))
+from customer import Dashboard, speech, wait_for
+from linphone import STATE, Phone
+
+
+def kube(*args):
+    return subprocess.check_output(["kubectl", "-n", "ayerf", *args], text=True, timeout=12).strip()
+
+
+def container(worker):
+    if not re.fullmatch("voice-worker-[0-9]+", worker):
+        raise RuntimeError("unexpected worker identity")
+    pod = json.loads(kube("get", "pod", worker, "-o", "json"))
+    status, = pod["status"]["containerStatuses"]
+    identifier = status["containerID"].removeprefix("containerd://")
+    if (pod["metadata"]["labels"]["app"] != "voice-worker" or status["name"] != "voice-worker"
+            or not re.fullmatch("[a-f0-9]{64}", identifier)):
+        raise RuntimeError("unexpected worker container")
+    return identifier
+
+
+def verify_idle(dashboard, expected=0):
+    status = dashboard.get("/status")
+    if (status["workers"] < 2 or status["active"] != expected or status["reserved"]
+            or status["queued"] or status["callbacks"]):
+        raise RuntimeError("recovery needs two ready workers and an otherwise idle cluster")
+
+
+def choose_slot(dashboard):
+    occupied = {a["time"] for a in dashboard.get("/workspace")["appointments"]}
+    now = datetime.now(ZoneInfo("Europe/Istanbul"))
+    days = ("Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi")
+    hours = {16: "on altı", 14: "on dört", 13: "on üç", 11: "on bir", 10: "on"}
+    for offset in range(1, 7):
+        day = now + timedelta(days=offset)
+        if day.weekday() >= len(days):
+            continue
+        for hour, spoken in hours.items():
+            slot = f"{day:%Y-%m-%d}T{hour}:00"
+            if slot not in occupied:
+                return slot, f"{days[day.weekday()]} saat {spoken} için randevu almak istiyorum."
+    raise RuntimeError("no free demo slot")
+
+
+def stale_access(worker, call_id, epoch):
+    # Exercise the old assignment from its own restarted pod, without exporting the key.
+    kube("exec", worker, "--", "python", "-c", """
+import os, sys, urllib.request, urllib.error
+url = os.getenv('SERVER_BASE_URL','http://backend:3000') + '/internal/calls/' + sys.argv[1]
+url += '/config?worker_id=' + os.environ['HOSTNAME'] + '&epoch=' + sys.argv[2]
+headers = {'Authorization':'Bearer ' + os.environ['SVC_VOICE_AGENT_KEY']}
+try:
+    urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=3)
+except urllib.error.HTTPError as error:
+    if error.code != 409:
+        raise
+else:
+    raise RuntimeError('stale assignment retained access')
+""", call_id, str(epoch))
+
+
+def exercise(dashboard, phone, work):
+    expected, sentence = choose_slot(dashboard)
+    ask = speech(work / "ask.wav", sentence)
+    confirm = speech(work / "confirm.wav", "Evet, onaylıyorum.")
+    follow_up = speech(work / "follow.wav", "Pazar günü açık mısınız?")
+    call_id = dashboard.incoming(phone)
+    path = "/calls/" + call_id
+    greeting = dashboard.turns(call_id)[0]
+    phone.play(ask)
+    offer = dashboard.turns(call_id, count=2)[-1]
+    call = dashboard.get(path)
+    checked = call["operations"][-1]["result"] if call["operations"] else {}
+    if (not checked.get("available") or checked["time"] != expected
+            or "onaylıyor" not in offer["text"]):
+        raise RuntimeError(f"unexpected appointment offer: {offer['text']}")
+    worker, epoch = call["workerId"], call["epoch"]
+    old = container(worker)
+    phone.play(confirm)
+
+    def interrupted():
+        current = dashboard.get(path)
+        last = current["transcript"][-1]
+        if (current["workerId"] == worker and current["epoch"] == epoch
+                and current["operations"][-1]["result"].get("status") == "booked"
+                and last["role"] == "assistant" and not last["confirmed"]):
+            return last
+        if current["endedAt"]:
+            raise RuntimeError("call ended before the failure test")
+
+    unfinished = wait_for("booking saved and playback in progress", interrupted, timeout=15)
+    verify_idle(dashboard, expected=1)
+    started = monotonic()
+    subprocess.run(["limactl", "shell", "ayerf", "--", "sudo", "/usr/local/bin/k3s", "ctr",
+                    "--namespace", "k8s.io", "tasks", "kill", "--signal", "SIGKILL", old],
+                   check=True, timeout=10)
+    print(f"{call_id}: stopped {worker} at epoch {epoch} after booking", flush=True)
+
+    def resumed():
+        current = dashboard.get(path)
+        if not phone.connected or current["endedAt"]:
+            raise RuntimeError("original Linphone leg was lost")
+        if (current["status"] == "connected" and current["epoch"] == epoch + 1
+                and current["workerId"] != worker):
+            return current["workerId"]
+
+    replacement = wait_for("different worker on the same call", resumed, timeout=25)
+    elapsed = monotonic() - started
+    print(f"resumed on {replacement} at epoch {epoch + 1} in {elapsed:.2f}s", flush=True)
+    resumed_turn = dashboard.turns(call_id, count=3)[-1]
+    if resumed_turn["epoch"] != epoch + 1 or unfinished["text"] not in resumed_turn["text"]:
+        raise RuntimeError("replacement did not repeat the unconfirmed booking result")
+    kube("wait", "--for=condition=Ready", f"pod/{worker}", "--timeout=10s")
+    if container(worker) == old:
+        raise RuntimeError("original worker did not restart")
+    stale_access(worker, call_id, epoch)
+    phone.play(follow_up)
+    reply = dashboard.turns(call_id, count=4)[-1]
+    if reply["epoch"] != epoch + 1 or reply["text"] == greeting["text"] or not phone.connected:
+        raise RuntimeError("follow-up did not reach the replacement")
+    phone.hangup()
+    wait_for("completed call with both recordings", lambda: (
+        (result := dashboard.get(path))["status"] == "completed"
+        and set(result["recordings"]) == {"caller", "agent"}))
+    call = dashboard.get(path)
+    booked = [op for op in call["operations"] if op["name"] == "book_appointment"]
+    appointments = [a for a in dashboard.get("/workspace")["appointments"] if a["callId"] == call_id]
+    if len(booked) != 1 or len(appointments) != 1 or appointments[0]["time"] != expected:
+        raise RuntimeError("booking duplicated or lost during recovery")
+    events = [e["status"] for e in call["events"] if e["status"] in ("connected", "recovering")]
+    if events != ["connected", "recovering", "connected"] or unfinished not in call["transcript"]:
+        raise RuntimeError("call history did not retain the interruption")
+    for track in ("agent", "caller"):
+        audio = dashboard.get(f"{path}/recordings/{track}", binary=True)
+        if len(audio) < 16000 or not audio.startswith(b"RIFF"):
+            raise RuntimeError("missing recording " + track)
+    print("one appointment, same encrypted call, stale assignment rejected, follow-up and both recordings verified")
+
+
+def main():
+    os.environ["KUBECONFIG"] = str(STATE / "kubeconfig")
+    dashboard = Dashboard()
+    verify_idle(dashboard)
+    with TemporaryDirectory(dir=STATE) as work, Phone("1001") as phone:
+        exercise(dashboard, phone, Path(work))
+
+
+if __name__ == "__main__":
+    main()
