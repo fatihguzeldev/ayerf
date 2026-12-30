@@ -1,0 +1,54 @@
+syntax = "proto3";
+
+package voice.v1;
+
+option go_package = "github.com/fatihguzeldev/ayerf/apps/telephony/gen/voice/v1;voice";
+
+service Voice {
+  rpc Connect(stream WorkerEvent) returns (stream Command);
+}
+
+message Hello {
+  string worker_id = 1;
+  string address = 2; // pod DNS name and port
+  uint32 capacity = 3;
+}
+message Heartbeat {
+  bool ready = 1;
+  uint32 occupied = 2; // all reservations, including active streams
+  bool draining = 3;
+}
+message Assignment {
+  string call_id = 1;
+  uint32 epoch = 2;
+}
+message WorkerEvent {
+  oneof event {
+    Hello hello = 1;
+    Heartbeat heartbeat = 2;
+    Assignment ready = 3;
+    Assignment attached = 4;
+    Assignment failed = 5;
+  }
+}
+
+message Reserve {
+  string call_id = 1;
+  uint32 epoch = 2;
+  string channel_id = 3;
+  string number = 4;
+  string caller = 5;
+  string direction = 6;
+  bool recovery = 7;
+  string workspace_id = 8;
+  string worker_id = 9;
+  string target = 10;
+}
+message Command {
+  oneof action {
+    Reserve reserve = 1;
+    Assignment start = 2;
+    Assignment release = 3;
+    bool drain = 4;
+  }
+}

@@ -1,0 +1,101 @@
+syntax = "proto3";
+
+package telephony.v1;
+
+option go_package = "github.com/fatihguzeldev/ayerf/apps/telephony/gen/telephony/v1;pb";
+
+service Telephony {
+  rpc Configure(ConfigureRequest) returns (ConfigureResponse);
+  rpc GetStatus(GetStatusRequest) returns (GetStatusResponse);
+  rpc Dial(DialRequest) returns (DialResponse);
+  rpc Hangup(HangupRequest) returns (HangupResponse);
+  rpc Transfer(TransferRequest) returns (TransferResponse);
+  rpc Validate(ValidateRequest) returns (ValidateResponse);
+  rpc Route(RouteRequest) returns (RouteResponse);
+  rpc Drain(DrainRequest) returns (DrainResponse);
+}
+
+message ConfigureRequest {
+  string ari_url = 1;
+  string ari_user = 2;
+  string ari_password = 3;
+  string stasis_app = 4;
+  string ws_connection_id = 5;
+}
+message ConfigureResponse {}
+message GetStatusRequest {}
+message GetStatusResponse {
+  bool connected = 1;
+  uint32 ready_workers = 2;
+  uint32 capacity = 3;
+  uint32 active = 4;
+  uint32 reserved = 5;
+  uint32 queued = 6;
+  uint32 callbacks = 7;
+  repeated Worker workers = 8;
+}
+message Worker {
+  string worker_id = 1;
+  uint32 capacity = 2;
+  uint32 assigned = 3;
+  bool ready = 4;
+  bool draining = 5;
+  uint32 occupied = 6;
+}
+message DialRequest {
+  string call_id = 1;
+  string workspace_id = 2;
+  string number = 3;
+  string target = 4;
+}
+message DialResponse {
+  string status = 1;
+}
+message HangupRequest {
+  string call_id = 1;
+  string workspace_id = 2;
+}
+message HangupResponse {}
+message TransferRequest {
+  string call_id = 1;
+  string workspace_id = 2;
+  uint32 epoch = 3;
+  string operation_id = 4;
+  string target = 5;
+}
+message TransferResponse {
+  string status = 1;
+}
+message ValidateRequest {
+  string call_id = 1;
+  uint32 epoch = 2;
+  string worker_id = 3;
+  bool allow_final = 4;
+}
+message ValidateResponse {
+  bool valid = 1;
+}
+
+message RouteRequest {
+  oneof match {
+    string channel_id = 1;
+    Reservation reservation = 2;
+  }
+}
+message Reservation {
+  string call_id = 1;
+  uint32 epoch = 2;
+}
+message RouteResponse {
+  string address = 1;
+  string call_id = 2;
+  uint32 epoch = 3;
+}
+
+message DrainRequest {
+  string worker_id = 1;
+  bool draining = 2;
+}
+message DrainResponse {
+  bool empty = 1;
+}
