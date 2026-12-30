@@ -1,11 +1,14 @@
 import { useState, useSyncExternalStore } from 'react'
 import { createRoot } from 'react-dom/client'
 import { QueryClientProvider, useQuery } from '@tanstack/react-query'
-import { ArrowRight, Eye, EyeOff } from 'lucide-react'
+import { ArrowRight, Eye, EyeOff, PhoneCall, CalendarDays, Headset, Hash, Blocks, Activity, X, Building2, ChevronRight, LogOut, Menu, Phone, Plus } from 'lucide-react'
 import { api, cache, login, signOut, signedIn, subscribe } from './api'
-import type { Workspace } from './types'
+import { Calls } from './Calls'
+import { Settings, System, EditDialog, healthy, type Page, type Editor } from './Settings'
+import type { Workspace, Health } from './types'
 import '@fontsource-variable/inter/index.css'
 import './style.css'
+import './dashboard.css'
 
 function Brand() {
   return <span className="brand">
@@ -48,8 +51,70 @@ function Login() {
   </main>
 }
 
+const nav = [
+  { id: 'calls', label: 'Görüşmeler', icon: PhoneCall, action: 'Yeni arama', editor: 'dial' },
+  { id: 'appointments', label: 'Randevular', icon: CalendarDays },
+  { id: 'agents', label: 'Temsilciler', icon: Headset, action: 'Temsilci ekle', editor: 'agents' },
+  { id: 'numbers', label: 'Numaralar', icon: Hash, action: 'Numara ekle', editor: 'numbers' },
+  { id: 'tools', label: 'Araçlar', icon: Blocks, action: 'API bağla', editor: 'tools' },
+  { id: 'system', label: 'Sistem', icon: Activity },
+] as const
+
 function WorkspaceView({data}: {data: Workspace}) {
-  return <main><Brand/><h1>{data.workspace.name}</h1><button onClick={signOut}>Çıkış yap</button></main>
+  const [page, setPage] = useState<Page>('calls')
+  const [selected, select] = useState<string | null>(null)
+  const [mobile, setMobile] = useState(false)
+  const [editor, edit] = useState<Editor | null>(null)
+  const current = nav.find(item => item.id === page)!
+  const status = useQuery({ queryKey: ['status'], queryFn: () => api<Health>('/status'), refetchInterval: 4000 })
+  const info = status.isError ? undefined : status.data
+  const ready = info && healthy(info)
+  function go(id: Page) {
+    setPage(id)
+    setMobile(false)
+    select(null)
+    if (id === 'appointments') void cache.invalidateQueries({ queryKey: ['workspace'] })
+  }
+  function open(id: string) {
+    go('calls')
+    select(id)
+  }
+  return <div className="shell">
+    {mobile && <button className="shade" onClick={() => setMobile(false)} aria-label="Menüyü kapat"/>}
+    <aside className={mobile ? 'shown' : ''}>
+      <div className="flex items-center justify-between"><Brand/>
+        <button className="icon narrow" aria-label="Kapat" onClick={() => setMobile(false)}><X/></button>
+      </div>
+      <div className="space"><span><Building2/></span><div><small>Çalışma alanı</small><strong>{data.workspace.name}</strong></div></div>
+      <nav>
+        {nav.map(({ id, label, icon: Icon }) => <button key={id} aria-current={id === page ? 'page' : undefined}
+          onClick={() => go(id)}><Icon/>{label}
+          {id === 'calls' && !!info?.active && <b>{info.active}</b>}
+        </button>)}
+      </nav>
+      <div className="side-end">
+        <button className="connection" onClick={() => go('system')}>
+          <span className={'dot ' + (ready ? '' : 'warn')}/>
+          {ready ? 'Sistem çevrimiçi' : status.isPending ? 'Bağlanıyor…' : 'Sistemi kontrol et'}
+          <ChevronRight/>
+        </button>
+        <div className="user"><span className="avatar">A</span><div><strong>Yönetici</strong><small>{data.email}</small></div>
+          <button className="icon" onClick={signOut} aria-label="Çıkış yap" title="Çıkış yap"><LogOut/></button></div>
+      </div>
+    </aside>
+    <main className={'content ' + page + '-view'}>
+      <header className="page-head">
+        <button className="icon narrow" aria-label="Menüyü aç" onClick={() => setMobile(true)}><Menu/></button>
+        <h1>{current.label}</h1>
+        {'action' in current && <button className="primary ml-auto" onClick={() => edit({kind: current.editor})}>
+          {page === 'calls' ? <Phone/> : <Plus/>}{current.action}</button>}
+      </header>
+      {page === 'calls' ? <Calls health={info} selected={selected} select={select}/> :
+        page === 'system' ? <System health={info} data={data} edit={edit}/> :
+          <Settings page={page} data={data} edit={edit} open={open}/>}
+    </main>
+    {editor && <EditDialog editor={editor} data={data} close={() => edit(null)} open={open}/>}
+  </div>
 }
 
 function App() {

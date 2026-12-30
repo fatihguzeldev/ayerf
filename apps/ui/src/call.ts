@@ -1,0 +1,32 @@
+import type { Call } from './types'
+
+const statuses: Record<string, string> = {
+  requested: 'Başlatılıyor', ringing: 'Çalıyor', answered: 'Yanıtlandı', queued: 'Sırada', reserved: 'Bağlanıyor',
+  connected: 'Görüşmede', recovering: 'Yeniden bağlanıyor', callback_offered: 'Geri arama önerildi',
+  callback_requested: 'Geri arama istendi', transferring: 'Aktarılıyor', transferred: 'Aktarıldı',
+  transfer_failed: 'Aktarılamadı', completed: 'Tamamlandı', busy: 'Meşgul', no_answer: 'Cevapsız',
+  failed: 'Başarısız', abandoned: 'Sıradan ayrıldı', cancelled: 'İptal edildi',
+}
+export const statusName = (status: string) => statuses[status] ?? status
+export const direction = (call: Call) => call.parentId ? 'Geri arama' : call.direction === 'inbound' ? 'Gelen' : 'Giden'
+
+export function duration(seconds: number) {
+  const total = Math.floor(Math.max(0, seconds))
+  const minutes = Math.floor(total / 60)
+  return [minutes, total % 60].map(n => String(n).padStart(2, '0')).join(':')
+}
+export function matches(call: Call, term: string, filter: string) {
+  if (filter && filter !== call.direction && !(filter === 'active' && !call.endedAt)) return false
+  const text = [call.id, call.number, call.target, call.agentName, statusName(call.status)].join(' ')
+  return text.toLocaleLowerCase('tr').includes(term.trim().toLocaleLowerCase('tr'))
+}
+export function time(date: string, seconds = false) {
+  return new Date(date).toLocaleTimeString('tr-TR', {
+    hour: '2-digit', minute: '2-digit', ...(seconds && { second: '2-digit' }),
+  })
+}
+export function day(date: string) {
+  const then = new Date(date)
+  if (then.toDateString() === new Date().toDateString()) return 'Bugün'
+  return then.toLocaleDateString('tr-TR', { day: 'numeric', month: 'short' })
+}
