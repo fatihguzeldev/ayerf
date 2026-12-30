@@ -10,43 +10,50 @@
       "id": 1, "type": "stat", "title": "Active calls",
       "datasource": {"type": "prometheus", "uid": "ayerf-prom"},
       "gridPos": {"x": 0, "y": 0, "w": 6, "h": 4},
-      "targets": [{"refId": "A", "expr": "ayerf_active"}]
+      "fieldConfig": {"defaults": {"color": {"mode": "fixed", "fixedColor": "green"}}},
+      "options": {"textMode": "value"},
+      "targets": [{"refId": "A", "expr": "max(ayerf_active)"}]
     },
     {
       "id": 2, "type": "stat", "title": "Reserved slots",
       "datasource": {"type": "prometheus", "uid": "ayerf-prom"},
       "gridPos": {"x": 6, "y": 0, "w": 6, "h": 4},
-      "targets": [{"refId": "A", "expr": "ayerf_reserved"}]
+      "fieldConfig": {"defaults": {"color": {"mode": "fixed", "fixedColor": "green"}}},
+      "options": {"textMode": "value"},
+      "targets": [{"refId": "A", "expr": "max(ayerf_reserved)"}]
     },
     {
       "id": 3, "type": "stat", "title": "Total slots",
       "datasource": {"type": "prometheus", "uid": "ayerf-prom"},
       "gridPos": {"x": 12, "y": 0, "w": 6, "h": 4},
-      "targets": [{"refId": "A", "expr": "ayerf_capacity"}]
+      "fieldConfig": {"defaults": {"color": {"mode": "fixed", "fixedColor": "green"}}},
+      "options": {"textMode": "value"},
+      "targets": [{"refId": "A", "expr": "max(ayerf_capacity)"}]
     },
     {
       "id": 4, "type": "stat", "title": "Waiting callers",
       "datasource": {"type": "prometheus", "uid": "ayerf-prom"},
       "gridPos": {"x": 18, "y": 0, "w": 6, "h": 4},
       "fieldConfig": {"defaults": {"thresholds": {"steps": [{"value": null, "color": "green"}, {"value": 1, "color": "orange"}]}}},
-      "targets": [{"refId": "A", "expr": "ayerf_queued"}]
+      "options": {"textMode": "value"},
+      "targets": [{"refId": "A", "expr": "max(ayerf_queued)"}]
     },
     {
       "id": 5, "type": "timeseries", "title": "Worker occupancy",
       "datasource": {"type": "prometheus", "uid": "ayerf-prom"},
       "gridPos": {"x": 0, "y": 4, "w": 12, "h": 8},
       "fieldConfig": {"defaults": {"unit": "percentunit", "min": 0, "max": 1}},
-      "targets": [{"refId": "A", "expr": "ayerf_worker_occupied / ayerf_worker_capacity", "legendFormat": "{{pod}}"}]
+      "targets": [{"refId": "A", "expr": "max by (pod) (ayerf_worker_occupied / ayerf_worker_capacity)", "legendFormat": "{{pod}}"}]
     },
     {
       "id": 6, "type": "timeseries", "title": "Workers and call queue",
       "datasource": {"type": "prometheus", "uid": "ayerf-prom"},
       "gridPos": {"x": 12, "y": 4, "w": 12, "h": 8},
       "targets": [
-        {"refId": "A", "expr": "ayerf_workers_ready", "legendFormat": "Ready workers"},
-        {"refId": "B", "expr": "ayerf_worker_replicas", "legendFormat": "Scaler target"},
-        {"refId": "C", "expr": "ayerf_queued", "legendFormat": "Waiting"},
-        {"refId": "D", "expr": "ayerf_callbacks", "legendFormat": "Callbacks"}
+        {"refId": "A", "expr": "max(ayerf_workers_ready)", "legendFormat": "Ready workers"},
+        {"refId": "B", "expr": "max(ayerf_worker_replicas)", "legendFormat": "Scaler target"},
+        {"refId": "C", "expr": "max(ayerf_queued)", "legendFormat": "Waiting"},
+        {"refId": "D", "expr": "max(ayerf_callbacks)", "legendFormat": "Callbacks"}
       ]
     },
     {
@@ -73,7 +80,7 @@
       "id": 10, "type": "timeseries", "title": "Live media sockets",
       "datasource": {"type": "prometheus", "uid": "ayerf-prom"},
       "gridPos": {"x": 12, "y": 20, "w": 12, "h": 8},
-      "targets": [{"refId": "A", "expr": "ayerf_media_active", "legendFormat": "{{pod}}"}]
+      "targets": [{"refId": "A", "expr": "sum(ayerf_media_active)", "legendFormat": "Connections"}]
     }
   ]
 }
