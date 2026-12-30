@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+: "${SVC_VOICE_AGENT_KEY:?set SVC_VOICE_AGENT_KEY before starting inference}"
+uv sync --frozen
+exec .venv/bin/python services.py up
