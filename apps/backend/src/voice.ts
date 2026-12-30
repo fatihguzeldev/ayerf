@@ -25,7 +25,7 @@ async function assigned(db: DB, phone: Phone, callId: string, input: unknown, al
   const call = await db.selectFrom('calls').selectAll().where('id', '=', callId).forUpdate().executeTakeFirst()
   if (!call) throw new HttpError(404, 'Görüşme bulunamadı.')
   // Telephony owns reservations. Its event outbox can lag behind the active assignment.
-  if (call.epoch > epoch || (!allowFinal && call.endedAt) ||
+  if (call.epoch > epoch || (!allowFinal && call.endedAt && call.sequence > 0) ||
       !(await phone.validate({ callId, epoch, workerId, allowFinal })).valid) {
     throw new HttpError(409, 'Bu görev artık geçerli değil.')
   }

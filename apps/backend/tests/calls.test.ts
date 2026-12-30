@@ -4,6 +4,7 @@ import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { test, type TestContext } from 'node:test'
 import { createApp } from '../src/app.js'
+import { HttpError } from '../src/auth.js'
 import { migrate } from '../src/db.js'
 import { storage } from '../src/storage.js'
 import { telephony } from '../src/telephony.js'
@@ -95,4 +96,66 @@ test('two replicas place one call, broadcast changes, order events and scope bot
     }
     assert.equal(files.size, 3) // bucket plus two tracks
     assert.deepEqual((await a.inject({ url: '/api/calls', headers })).json()[0].recordings, ['caller', 'agent'])
+  })
+
+test('only an unacknowledged manual dial can be retried with the same ID',
+  { skip: !database, timeout: 15000 }, async t => {
+    const { db, env } = await fixture(t)
+    await migrate(db, env)
+    const phone = telephony(env)
+    const audio = storage(env)
+    const a = createApp(env, db, phone, audio)
+    const b = createApp(env, db, phone, audio)
+    t.after(async () => {
+      await Promise.all([a.close(), b.close()])
+      phone.close()
+      audio.close()
+    })
+    const headers = await login(env)
+    const internal = { authorization: 'Bearer ' + env.SVC_VOICE_AGENT_KEY }
+    const dial = (id: string, number = '101') => ({
+      method: 'POST', url: '/api/calls', headers, payload: { id, number, target: '1001' },
+    } as const)
+    const attempts: string[] = []
+    let error = 503
+    phone.dial = async ({ callId }) => {
+      attempts.push(callId)
+      if (error) throw new HttpError(error, 'unavailable')
+      return { status: 'requested' }
+    }
+    for (const status of [503, 409]) {
+      const id = randomUUID()
+      error = status
+      assert.equal((await a.inject(dial(id))).statusCode, status)
+      const failed = (await b.inject({ url: '/api/calls/' + id, headers })).json()
+      assert.equal(failed.status, 'failed')
+      assert.ok(failed.endedAt)
+      error = 0
+      assert.equal((await b.inject(dial(id, '102'))).statusCode, 409)
+      const retries = await Promise.all([a.inject(dial(id)), b.inject(dial(id))])
+      for (const response of retries) {
+        assert.equal(response.statusCode, 200)
+        assert.equal(response.json().status, 'requested')
+        assert.equal(response.json().endedAt, null)
+      }
+      await a.inject(dial(id))
+      assert.deepEqual(attempts.splice(0), [id, id])
+    }
+
+    // A lost acknowledgment can be followed by a worker assignment and delayed events.
+    const id = randomUUID()
+    error = 503
+    assert.equal((await a.inject(dial(id))).statusCode, 503)
+    phone.validate = async () => ({ valid: true })
+    const base = '/internal/calls/' + id
+    assert.equal((await b.inject({ url: base + '/config?worker_id=w&epoch=1', headers: internal })).statusCode, 200)
+    for (const [sequence, status] of [[1, 'requested'], [2, 'failed']] as const) {
+      const event = await b.inject({ method: 'POST', url: base + '/events', headers: internal,
+        payload: { sequence, status, event_id: randomUUID(), at: new Date().toISOString() } })
+      assert.equal(event.statusCode, 200)
+      const current = (await a.inject(dial(id))).json()
+      assert.equal(current.status, status)
+      assert.equal(Boolean(current.endedAt), status === 'failed')
+    }
+    assert.deepEqual(attempts, [id])
   })

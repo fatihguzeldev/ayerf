@@ -72,10 +72,11 @@ async function recordEvent(db: DB, callId: string, event: z.infer<typeof eventSc
     if (!inserted) return
     // Older deliveries can fill in timing gaps, but cannot roll the call back.
     const next = { ...call }
-    if (sequence > call.sequence && !call.endedAt) {
+    // A failed Dial RPC at sequence zero can be a lost acknowledgment.
+    if (sequence > call.sequence && (!call.endedAt || call.sequence === 0)) {
       next.status = status
       next.sequence = sequence
-      if (terminal.some(s => s === status)) next.endedAt = at
+      next.endedAt = terminal.some(s => s === status) ? at : null
     }
     if (epoch >= call.epoch && event.worker_id) {
       next.epoch = epoch
@@ -133,6 +134,15 @@ export function transcripts(db: DB, id: string) {
     .select(['role', 'text', 'confirmed', 'at', 'epoch']).orderBy('at').execute()
 }
 
+async function claimRetry(db: DB, call: CallRow) {
+  if (call.sequence !== 0 || call.status !== 'failed' || !call.endedAt) return false
+  // Only one replica may retry this failed attempt. Telephony deduplicates by call ID.
+  const claimed = await db.updateTable('calls').set({ status: 'requested', endedAt: null })
+    .where('id', '=', call.id).where('sequence', '=', 0).where('status', '=', 'failed')
+    .where('endedAt', '=', call.endedAt).returning('id').executeTakeFirst()
+  return Boolean(claimed)
+}
+
 export function callRoutes(app: FastifyInstance, db: DB, phone: Phone, audio: Storage) {
   app.get('/calls', async req => (await calls(db, req.workspaceId).orderBy('startedAt', 'desc').limit(200).execute()).map(summary))
   app.get('/calls/:id', async req => {
@@ -161,14 +171,13 @@ export function callRoutes(app: FastifyInstance, db: DB, phone: Phone, audio: St
   app.post('/calls', async req => {
     const { id, number, target } = outbound.parse(req.body)
     const { workspaceId } = req
-    const { created } = await register(db, { call_id: id, number, target, direction: 'outbound' }, workspaceId)
-    if (created) {
+    const { created, call } = await register(db, { call_id: id, number, target, direction: 'outbound' }, workspaceId)
+    if (created || await claimRetry(db, call)) {
       try {
         const { status } = await phone.dial({ callId: id, workspaceId, number, target })
         if (status) await db.updateTable('calls').set({ status }).where('id', '=', id).where('sequence', '=', 0).execute()
       } catch (error) {
-        // A lost acknowledgment must never cause a second originate.
-        if (error instanceof HttpError && error.statusCode === 409) {
+        if (error instanceof HttpError) {
           await db.updateTable('calls').set({ status: 'failed', endedAt: new Date() })
             .where('id', '=', id).where('sequence', '=', 0).execute()
         }
