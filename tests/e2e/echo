@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+"""Dial Asterisk echo and verify that both test frequencies return, in order."""
+from array import array
+from math import cos, pi, sin
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from time import sleep
+import wave
+
+from linphone import Phone, STATE
+
+
+def probe(path):
+    samples = array("h")
+    for frequency in (697, 1103):
+        samples.extend(int(9000 * sin(2 * pi * frequency * i / 8000)) for i in range(4400))
+        samples.extend([0] * 1200)
+    with wave.open(str(path), "wb") as output:
+        output.setparams((1, 2, 8000, 0, "NONE", "PCM"))
+        output.writeframes(samples.tobytes())
+
+
+def power(frame, rate, frequency):
+    # Goertzel power at a single frequency, normalized by the frame's total power.
+    coefficient = 2 * cos(2 * pi * frequency / rate)
+    a = b = total = 0
+    for value in frame:
+        a, b = value + coefficient * a - b, a
+        total += value * value
+    if total < 100 * 100 * len(frame):
+        return 0
+    return 2 * (a*a + b*b - coefficient*a*b) / (len(frame) * total)
+
+
+def verify(path):
+    with wave.open(str(path), "rb") as recording:
+        rate = recording.getframerate()
+        if recording.getsampwidth() != 2 or recording.getnchannels() != 1:
+            raise RuntimeError("expected mono 16-bit recording")
+        found = []
+        while block := recording.readframes(rate // 10):
+            samples = array("h", block)
+            if len(samples) < rate // 10:
+                break
+            for frequency in (697, 1103):
+                if power(samples, rate, frequency) > .60:
+                    found.append(frequency)
+    if found.count(697) < 2 or found.count(1103) < 2 or found.index(697) > found.index(1103):
+        raise RuntimeError(f"echo incomplete: {found} in 100 ms frames")
+    print(f"echo passed: {rate} Hz, {found.count(697)} + {found.count(1103)} matching frames")
+
+
+with TemporaryDirectory(dir=STATE) as work:
+    send, receive = Path(work) / "send.wav", Path(work) / "receive.wav"
+    probe(send)
+    with Phone(record=receive, on_event=print) as phone:
+        phone.dial("600")
+        sleep(.4)
+        phone.play(send)
+        sleep(.8)
+        phone.hangup()
+    verify(receive)
