@@ -1,0 +1,34 @@
+#!/usr/bin/env python3
+"""Check the two stored WAVs per call without keeping a local copy of the audio."""
+import json
+from pathlib import Path
+import sys
+from uuid import UUID
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "e2e"))
+from customer import Dashboard, speech_windows
+
+
+def verify(api, run):
+    summary = json.loads((run / "summary.json").read_text())
+    calls = json.loads((run / "calls.json").read_text())
+    if not calls or len(calls) != summary["requested"] or any(not c["connected"] for c in calls):
+        sys.exit(f"{run.name}: incomplete call set")
+    full = max(c["connected"] for c in calls)
+    last = 0
+    for call in calls:
+        path = f"/calls/{UUID(call['id'])}/recordings/"
+        caller, agent = (speech_windows(api.get(path + who, binary=True)) for who in ("caller", "agent"))
+        if min(len(caller - agent), len(agent - caller)) < 4:
+            sys.exit(f"{run.name}: silent or duplicate tracks on {call['target']}")
+        # Recording starts when the bridge is connected. This is an estimate, not RTP latency.
+        last = max(last, call["connected"] - full + (max(agent) + 1) / 10)
+    print(f"{run.name}: {len(calls)} distinct track pairs, last agent speech about {last:.1f}s after full load")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 2:
+        sys.exit("pass one or more .ayerf/load/<run> directories")
+    api = Dashboard()
+    for arg in sys.argv[1:]:
+        verify(api, Path(arg))

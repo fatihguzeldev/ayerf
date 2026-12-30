@@ -2,6 +2,7 @@
 import json
 import wave
 from array import array
+from io import BytesIO
 from pathlib import Path
 from time import monotonic, sleep
 from urllib.error import HTTPError
@@ -84,3 +85,14 @@ def speech(path, text):
         output.setparams((1, 2, 8000, 0, "NONE", "PCM"))
         output.writeframes(array("h", (decode_ulaw(b) for b in data)).tobytes())
     return Path(path)
+
+
+def speech_windows(wav):
+    """Indices of 100 ms windows containing speech in a mono PCM recording."""
+    with wave.open(BytesIO(wav), "rb") as audio:
+        if audio.getsampwidth() != 2 or audio.getnchannels() != 1:
+            raise ValueError("invalid recording format")
+        samples = array("h", audio.readframes(audio.getnframes()))
+        width = audio.getframerate() // 10
+    return {i // width for i in range(0, len(samples), width)
+            if sum(abs(v) > 250 for v in samples[i:i + width]) > width // 12}

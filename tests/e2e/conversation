@@ -3,28 +3,18 @@
 import argparse
 import wave
 from array import array
-from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import sleep
 from uuid import uuid4
 
-from customer import Dashboard, speech, wait_for
+from customer import Dashboard, speech, speech_windows, wait_for
 from linphone import STATE, Phone
 
 
 def check(condition, message):
     if not condition:
         raise RuntimeError(message)
-
-
-def speech_windows(wav):
-    with wave.open(BytesIO(wav), "rb") as audio:
-        check(audio.getsampwidth() == 2 and audio.getnchannels() == 1, "invalid recording format")
-        samples = array("h", audio.readframes(audio.getnframes()))
-        width = audio.getframerate() // 10
-        return {i for i in range(0, len(samples), width)
-                if sum(abs(v) > 250 for v in samples[i:i + width]) > width // 12}
 
 
 def verify_history(call_id, direction, turns):
