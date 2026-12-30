@@ -27,8 +27,8 @@ async def probe():
                               allow_redirects=False) as response:
             response.raise_for_status()
             config = await response.json()
-        auth = aiohttp.BasicAuth(config['ari_user'], config['ari_password'])
-        async with client.ws_connect('ws://asterisk:8088/ari/events', auth=auth,
+        auth = aiohttp.encode_basic_auth(config['ari_user'], config['ari_password'])
+        async with client.ws_connect('ws://asterisk:8088/ari/events', headers={'Authorization': auth},
                                      params={'app':config['stasis_app']}, protocols=['ari']) as ws:
             async with asyncio.timeout(10):
                 while True:
