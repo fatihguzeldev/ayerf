@@ -6,8 +6,10 @@ data:
   roles.sh: |
     #!/bin/sh
     set -eu
-    psql -v ON_ERROR_STOP=1 --username postgres --dbname ayerf \
-      --set=backend="$DB_PASSWORD" --set=auth="$AUTH_PASSWORD" --set=phone="$TEL_PASSWORD" <<'SQL'
+    psql -v ON_ERROR_STOP=1 --username postgres --dbname ayerf <<'SQL'
+    \getenv backend DB_PASSWORD
+    \getenv auth AUTH_PASSWORD
+    \getenv phone TEL_PASSWORD
     CREATE ROLE backend LOGIN PASSWORD :'backend';
     CREATE ROLE supabase_auth_admin LOGIN PASSWORD :'auth';
     CREATE ROLE telephony LOGIN PASSWORD :'phone';
