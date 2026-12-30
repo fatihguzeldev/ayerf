@@ -1,4 +1,4 @@
-"""Control one file-backed Linphone endpoint per context. No microphone or GUI profile is used."""
+"""Use file-backed Linphone endpoints unless the caller explicitly selects the microphone."""
 import argparse
 import ipaddress
 import re
@@ -37,10 +37,13 @@ def compile_helper():
 
 
 class Phone:
-    def __init__(self, number="1001", record=None, on_event=None, ca=None, verify_rtp_refusal=False):
+    def __init__(self, number="1001", record=None, on_event=None, ca=None, verify_rtp_refusal=False, microphone=False):
         self.number = str(number)
         if self.number not in ("1001", "1002"):
             raise ValueError("use 1001 or 1002")
+        if microphone and (record or verify_rtp_refusal):
+            raise ValueError("microphone mode requires a standard secure phone")
+        self.microphone = microphone
         self.record = Path(record).resolve() if record else None
         self.ca = Path(ca or STATE / "tls/ca.pem").resolve()
         self.verify_rtp_refusal = verify_rtp_refusal
@@ -70,7 +73,8 @@ class Phone:
         self.home = tempfile.TemporaryDirectory(dir=STATE)
         self.proc = subprocess.Popen(
             [binary, self.number, host, self.ca, self.record or "", self.home.name + "/", APP / "Resources",
-             *(["verify-rtp-refusal"] if self.verify_rtp_refusal else [])],
+             *(["verify-rtp-refusal"] if self.verify_rtp_refusal else []),
+             *(["microphone"] if self.microphone else [])],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0, umask=0o077)
         try:
             self.proc.stdin.write((password + "\n").encode())

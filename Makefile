@@ -1,6 +1,6 @@
 export PATH := /opt/homebrew/opt/openssl@3/bin:$(PATH)
 
-.PHONY: up down doctor access test test-e2e test-resilience idle-phones phone operator
+.PHONY: up down doctor access test test-e2e test-resilience idle-phones phone operator mic
 up:
 	@scripts/up
 
@@ -15,6 +15,9 @@ access:
 
 phone:
 	@tests/e2e/phone --number 1001
+
+mic:
+	@tests/e2e/phone --number 1001 --mic
 
 operator:
 	@tests/e2e/phone --number 1002

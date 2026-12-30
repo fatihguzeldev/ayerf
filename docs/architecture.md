@@ -36,6 +36,8 @@ open [the panel](http://127.0.0.1:3001) as `admin@ayerf.test` with `DEMO_PASSWOR
 
 [1001](http://127.0.0.1:3003) uses the Linphone SDK with sample speech. dial 600 for echo, 101 for the garage or 102 for the shop. wait for each reply. for transfers run `make operator` and open [1002](http://127.0.0.1:3004). use **Yeni arama** to call back and **Görüşmeler** to replay either side.
 
-for a microphone call, stop the test phone. use `make access` for the address and CA path. configure Linphone Desktop with `SIP_1001`, TLS on 5061, SRTP with SDES and PCMU. trust the local CA.
+to speak on [1001](http://127.0.0.1:3003), run `make mic` in place of `make phone`. if the test phone is already running, stop it first and reload the tab after switching. Linphone uses the Mac’s default input and output. allow microphone access if macOS asks. Asterisk records both sides. end the call with **Bitir** before closing the tab.
+
+to use Linphone Desktop, stop 1001 and run `make access` for the address and CA path. use `SIP_1001`, TLS on 5061, SRTP with SDES and PCMU. trust the local CA.
 
 `make doctor` checks the services. open [Grafana](http://127.0.0.1:3002/d/ayerf/capacity) with `admin` and `GRAFANA_PASSWORD`. stop both phones before `make test-e2e` or `make test-resilience`. the latter interrupts live test calls. finish calls before `make down`. it keeps the data and models.

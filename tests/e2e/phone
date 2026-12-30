@@ -48,7 +48,7 @@ class Controls:
         if snapshot["connected"] and not self.connected_at:
             self.connected_at = now
         return {
-            **snapshot, "number": self.phone.number, "remote": self.phone.remote,
+            **snapshot, "microphone": self.phone.microphone, "number": self.phone.number, "remote": self.phone.remote,
             "elapsed": int(now - self.connected_at) if self.connected_at else 0,
             "playing": self.prompt if now < self.play_until else None, "done": self.done,
         }
@@ -68,7 +68,7 @@ class Controls:
             self.phone.hangup()
         elif command == "dtmf" and before["connected"]:
             self.phone.dtmf()
-        elif command == "play" and before["connected"] and not before["playing"]:
+        elif command == "play" and not self.phone.microphone and before["connected"] and not before["playing"]:
             key = data.get("prompt")
             if not isinstance(key, str) or key not in PROMPTS:
                 raise ValueError
@@ -135,6 +135,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--number", choices=["1001", "1002"], default="1001")
     parser.add_argument("--once", action="store_true", help="stop after the first call")
+    parser.add_argument("--mic", action="store_true", help="use the Mac microphone and speakers during calls")
     args = parser.parse_args()
     os.umask(0o077)
     port = 3003 if args.number == "1001" else 3004
@@ -147,13 +148,14 @@ if __name__ == "__main__":
     with ThreadingHTTPServer(("127.0.0.1", port), Handler) as server:
         folder.mkdir()
         server.timeout = .15
-        for name, line in PROMPTS.items():
-            speech(folder / f"{name}.wav", line)
+        if not args.mic:
+            for name, line in PROMPTS.items():
+                speech(folder / f"{name}.wav", line)
         with events.open("x") as output:
             def log(event):
                 print(json.dumps({"time_ns": monotonic_ns(), "event": event}), file=output, flush=True)
 
-            with Phone(args.number, on_event=log) as phone:
+            with Phone(args.number, on_event=log, microphone=args.mic) as phone:
                 controls = Controls(phone, folder, args.once)
                 print(f"Linphone SDK {args.number} http://{host}/ {events}", flush=True)
                 signal.signal(signal.SIGTERM, signal.default_int_handler)

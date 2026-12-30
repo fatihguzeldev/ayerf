@@ -7,7 +7,7 @@
 #include <string.h>
 
 static LinphoneCall *active;
-static int registered, secure, refusal_test;
+static int registered, secure, refusal_test, microphone;
 
 static void registration(LinphoneCore *core, LinphoneAccount *account, LinphoneRegistrationState state,
                          const char *message) {
@@ -51,10 +51,10 @@ static void changed(LinphoneCore *core, LinphoneCall *call, LinphoneCallState st
 
 static int setup(LinphoneCore *core, LinphoneFactory *factory, const char *ca, const char *record) {
     linphone_core_enable_auto_iterate(core, 0);
-    linphone_core_set_use_files(core, 1);
+    linphone_core_set_use_files(core, !microphone);
     linphone_core_enable_video_capture(core, 0);
     linphone_core_enable_video_display(core, 0);
-    linphone_core_enable_echo_cancellation(core, 0);
+    linphone_core_enable_echo_cancellation(core, microphone);
     linphone_core_set_max_calls(core, 1);
     linphone_core_set_audio_port(core, -1);
     linphone_core_set_ring(core, NULL);
@@ -82,6 +82,16 @@ static int setup(LinphoneCore *core, LinphoneFactory *factory, const char *ca, c
     linphone_core_add_callbacks(core, callbacks);
     linphone_core_cbs_unref(callbacks);
     if (linphone_core_start(core)) return 1;
+    if (microphone) {
+        const LinphoneAudioDevice *input = linphone_core_get_default_input_audio_device(core);
+        const LinphoneAudioDevice *output = linphone_core_get_default_output_audio_device(core);
+        if (!input || !output) {
+            fprintf(stderr, "Check the Mac input and output devices.\n");
+            return 1;
+        }
+        fprintf(stderr, "Audio: %s → %s\n", linphone_audio_device_get_device_name(input),
+                linphone_audio_device_get_device_name(output));
+    }
     bctbx_list_t *codecs = linphone_core_get_audio_payload_types(core);
     for (bctbx_list_t *p = codecs; p; p = p->next) {
         const char *name = linphone_payload_type_get_mime_type(p->data);
@@ -145,6 +155,8 @@ static int command(LinphoneCore *core, const char *host, const char *line) {
 int main(int argc, char **argv) {
     if (argc != 7 && argc != 8) return 2;
     refusal_test = argc == 8 && !strcmp(argv[7], "verify-rtp-refusal");
+    microphone = argc == 8 && !strcmp(argv[7], "microphone");
+    if (microphone && *argv[4]) return 2;
     setvbuf(stdin, NULL, _IONBF, 0);
     setvbuf(stdout, NULL, _IOLBF, 0);
     char line[4096];

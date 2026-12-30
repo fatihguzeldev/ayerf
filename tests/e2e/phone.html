@@ -55,6 +55,7 @@ svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.8;
 .label { color:var(--muted); margin-bottom:8px }
 h2 { font-size:13px; font-weight:600 }
 #playing { font-size:12px; color:var(--accent) }
+#mic { text-align:center; color:var(--muted); font-size:13px }
 #prompts { background:white; border:1px solid var(--line); border-radius:12px; overflow:hidden }
 #prompts button { min-height:44px; width:100%; display:flex; align-items:center; gap:12px; padding:10px 12px;
                    font-size:13px; font-weight:500; text-align:left }
@@ -95,8 +96,11 @@ h2 { font-size:13px; font-weight:600 }
       <button data-command="hangup" class="stop" hidden>Bitir</button>
     </div>
   </div>
-  <div class="label"><h2 id="heading">Örnek müşteri sesi</h2><span id="playing"></span></div>
-  <div id="prompts" role="group" aria-labelledby="heading"></div>
+  <p id="mic" hidden>Mac mikrofonu ve hoparlörü · Görüşmeler kaydedilir.</p>
+  <div id="samples">
+    <div class="label"><h2 id="heading">Örnek müşteri sesi</h2><span id="playing"></span></div>
+    <div id="prompts" role="group" aria-labelledby="heading"></div>
+  </div>
   <p role="alert" id="error"></p>
 </main>
 <script nonce="@NONCE@">
@@ -146,6 +150,8 @@ function draw() {
     button.hidden = !actions.includes(button.dataset.command)
     button.disabled = pending || !registered
   }
+  el('mic').hidden = !state.microphone
+  el('samples').hidden = state.microphone
   el('heading').textContent = state.number === '1002' ? 'Örnek temsilci sesi' : 'Örnek müşteri sesi'
   el('playing').textContent = playing ? 'Konuşuyor' : ''
   for (const button of prompts) {
