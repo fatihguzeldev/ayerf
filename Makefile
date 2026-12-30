@@ -1,6 +1,6 @@
 export PATH := /opt/homebrew/opt/openssl@3/bin:$(PATH)
 
-.PHONY: up down doctor access test test-e2e test-resilience phone operator
+.PHONY: up down doctor access test test-e2e test-resilience idle-phones phone operator
 up:
 	@scripts/up
 
@@ -30,11 +30,18 @@ test:
 	helm lint infra/observability
 	@if [ "$$(uname -sm)" = "Darwin arm64" ]; then cd infra/inference && uv run --frozen python -m unittest test_services; fi
 
-test-e2e: doctor
+idle-phones:
+	@if pgrep -x linphone-test >/dev/null; then echo "Stop the local test phones first." >&2; exit 1; fi
+	@scripts/idle
+
+test-e2e: idle-phones doctor
 	tests/e2e/echo
 	tests/e2e/negative
 	tests/e2e/conversation
 
-test-resilience: doctor
+test-resilience: idle-phones doctor
+	tests/resilience/dial
+	tests/resilience/links
+	tests/resilience/drain
 	tests/resilience/recovery
 	tests/resilience/queue
