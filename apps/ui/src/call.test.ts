@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { direction, duration, matches, statusName } from './call'
+import { appointmentTime, direction, duration, matches, statusName } from './call'
 import type { Call } from './types'
 
 const call: Call = {
@@ -26,4 +26,8 @@ describe('call history', () => {
     expect(duration(3601.4)).toBe('60:01')
     expect(duration(-1)).toBe('00:00')
   })
+})
+
+it('shows the booked İstanbul hour from a browser in any time zone', () => {
+  expect(appointmentTime('2027-01-02T15:00')).toContain('15:00')
 })

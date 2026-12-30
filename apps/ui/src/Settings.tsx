@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { ArrowDownLeft, ArrowUpRight, Check, ChevronRight, CircleDot, Clock, Code2, Headphones, Pencil, Phone, Plus, Server, Wrench, X } from 'lucide-react'
+import { appointmentTime } from './call'
 import { api, cache } from './api'
 import type { Agent, Call, Health, Line, Tool, Workspace } from './types'
 
@@ -206,7 +207,7 @@ export function Settings({ page, data, edit, open }: {
       <div className="tags"><span>{t.method || 'Hazır'}</span>{data.agents.filter(a => a.toolIds.includes(t.id)).map(a => <span key={a.id}>{a.name}</span>)}</div>
     </Tile>)}
     {page === 'appointments' && (!data.appointments.length ? <p className="muted">Henüz randevu yok.</p> :
-      data.appointments.map(a => <Tile key={a.id} title={new Date(a.time).toLocaleString('tr-TR',{timeZone:'Europe/Istanbul',dateStyle:'medium',timeStyle:'short'})} icon={<Clock/>}
+      data.appointments.map(a => <Tile key={a.id} title={appointmentTime(a.time)} icon={<Clock/>}
         click={() => open(a.callId)}>
         <p>{agent(a.agentId)} · {a.target} · İstanbul</p><span className="link">Görüşmeye git <ArrowUpRight/></span>
       </Tile>))}

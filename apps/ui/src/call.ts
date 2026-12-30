@@ -30,3 +30,10 @@ export function day(date: string) {
   if (then.toDateString() === new Date().toDateString()) return 'Bugün'
   return then.toLocaleDateString('tr-TR', { day: 'numeric', month: 'short' })
 }
+
+export function appointmentTime(slot: string) {
+  // The calendar stores İstanbul wall time in YYYY-MM-DDTHH:mm.
+  return new Date(slot + ':00+03:00').toLocaleString('tr-TR', {
+    timeZone: 'Europe/Istanbul', dateStyle: 'medium', timeStyle: 'short',
+  })
+}
