@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+"""Check the provisioned dashboard and all its queries through the local tunnel."""
+
+from base64 import b64encode
+import json
+from pathlib import Path
+from time import monotonic, sleep
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+
+settings = dict(
+    line.split("=", 1) for line in Path(".ayerf/secrets.env").read_text().splitlines()
+)
+token = b64encode(f"admin:{settings['GRAFANA_PASSWORD']}".encode()).decode()
+
+
+def api(path):
+    request = Request(
+        "http://127.0.0.1:3002/api/" + path, headers={"Authorization": f"Basic {token}"}
+    )
+    with urlopen(request, timeout=5) as response:
+        return json.load(response)
+
+
+def query(expr):
+    path = "datasources/proxy/uid/ayerf-prom/api/v1/query?"
+    return api(path + urlencode({"query": expr}))["data"]["result"]
+
+
+panels = api("dashboards/uid/ayerf")["dashboard"]["panels"]
+expected = {
+    "stt",
+    "tts",
+    "llm",
+    "backend",
+    "voice-worker",
+    "worker-scaler",
+    "media-router",
+    "telephony",
+}
+deadline = monotonic() + 35
+while True:
+    targets = query("up")
+    missing = expected - {item["metric"]["app"] for item in targets}
+    down = [t["metric"]["instance"] for t in targets if t["value"][1] != "1"]
+    empty = [
+        p["title"] for p in panels if any(not query(t["expr"]) for t in p["targets"])
+    ]
+    if panels and not (missing or down or empty):
+        print(
+            f"Grafana served {len(panels)} panels from {len(targets)} healthy Prometheus targets"
+        )
+        break
+    if monotonic() > deadline:
+        raise SystemExit(
+            f"Missing services {missing}, failed targets {down}, empty panels {empty}"
+        )
+    sleep(2)

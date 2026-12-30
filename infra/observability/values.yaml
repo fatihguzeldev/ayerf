@@ -1,0 +1,8 @@
+prometheus: prom/prometheus:v3.17.0
+grafana: grafana/grafana:12.4.18
+ports:
+  backend: 3000
+  media-router: 7860
+  telephony: 8081
+  voice-worker: 7861
+  worker-scaler: 8081

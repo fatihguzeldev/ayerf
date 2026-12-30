@@ -1,0 +1,57 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: grafana
+spec:
+  selector: {app: grafana}
+  ports:
+    - port: 3000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: grafana
+spec:
+  selector:
+    matchLabels: {app: grafana}
+  strategy: {type: Recreate}
+  template:
+    metadata:
+      labels: {app: grafana}
+      annotations:
+        checksum: {{ include (print $.Template.BasePath "/grafana-config.yaml") . | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {fsGroup: 472}
+      containers:
+        - name: grafana
+          image: {{ .Values.grafana }}
+          env:
+            - name: GF_SECURITY_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: grafana, key: password}
+            - {name: GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH, value: /etc/ayerf/capacity.json}
+            - {name: GF_ANALYTICS_REPORTING_ENABLED, value: "false"}
+            - {name: GF_ANALYTICS_CHECK_FOR_UPDATES, value: "false"}
+            - {name: GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES, value: "false"}
+            - {name: GF_PLUGINS_PREINSTALL_DISABLED, value: "true"}
+            - {name: GF_UNIFIED_ALERTING_ENABLED, value: "false"}
+            - {name: GF_USERS_ALLOW_SIGN_UP, value: "false"}
+            - {name: GOMAXPROCS, value: "2"}
+            - {name: GOMEMLIMIT, value: 85MiB}
+          resources:
+            requests: {cpu: 30m, memory: 96Mi}
+            limits: {memory: 180Mi}
+          readinessProbe:
+            httpGet: {path: /api/health, port: 3000}
+            periodSeconds: 3
+          volumeMounts:
+            - {name: config, mountPath: /etc/grafana/provisioning/datasources/prometheus.yaml, subPath: datasource.yaml, readOnly: true}
+            - {name: config, mountPath: /etc/grafana/provisioning/dashboards/ayerf.yaml, subPath: dashboards.yaml, readOnly: true}
+            - {name: config, mountPath: /etc/ayerf/capacity.json, subPath: capacity.json, readOnly: true}
+            - {name: data, mountPath: /var/lib/grafana}
+      volumes:
+        - name: config
+          configMap: {name: grafana}
+        - name: data
+          emptyDir: {}

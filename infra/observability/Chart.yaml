@@ -1,0 +1,4 @@
+apiVersion: v2
+name: ayerf-monitoring
+description: Local call capacity and inference monitoring
+version: 0.1.0

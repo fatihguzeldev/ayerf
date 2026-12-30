@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+export KUBECONFIG="$PWD/.ayerf/kubeconfig"
+. .ayerf/secrets.env
+kubectl create namespace monitoring --dry-run=client -o yaml | kubectl apply -f -
+printf '%s' "${GRAFANA_PASSWORD:?}" |
+  kubectl -n monitoring create secret generic grafana --from-file=password=/dev/stdin --dry-run=client -o yaml |
+  kubectl apply --server-side --field-manager=ayerf -f -
+helm upgrade --install ayerf-monitoring infra/observability -n monitoring --wait --timeout 4m
+
+ip=$(kubectl -n monitoring get svc grafana -o jsonpath='{.spec.clusterIP}')
+dir=$(limactl list ayerf --format '{{.Dir}}')
+link() { ssh -F "$dir/ssh.config" -S .ayerf/monitor.sock "$@" lima-ayerf; }
+if link -O check 2>/dev/null; then
+  if [[ $(cat .ayerf/monitor.ip) == "$ip" ]]; then exit 0; fi
+  link -O exit
+fi
+if lsof -nP -iTCP:3002 -sTCP:LISTEN >/dev/null; then
+  echo 'Port 3002 already in use' >&2
+  exit 1
+fi
+link -o ControlMaster=yes -o ExitOnForwardFailure=yes -fNT -L "127.0.0.1:3002:$ip:3000"
+echo "$ip" > .ayerf/monitor.ip

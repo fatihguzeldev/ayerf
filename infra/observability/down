@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export KUBECONFIG="$PWD/.ayerf/kubeconfig"
+dir=$(limactl list ayerf --format '{{.Dir}}')
+link() { ssh -F "$dir/ssh.config" -S .ayerf/monitor.sock "$@" lima-ayerf; }
+if link -O check 2>/dev/null; then link -O exit; fi
+helm uninstall ayerf-monitoring -n monitoring --ignore-not-found
+kubectl -n monitoring delete secret grafana --ignore-not-found

@@ -1,0 +1,79 @@
+{
+  "uid": "ayerf",
+  "title": "Capacity",
+  "schemaVersion": 39,
+  "editable": false,
+  "refresh": "5s",
+  "time": {"from": "now-15m", "to": "now"},
+  "panels": [
+    {
+      "id": 1, "type": "stat", "title": "Active calls",
+      "datasource": {"type": "prometheus", "uid": "ayerf-prom"},
+      "gridPos": {"x": 0, "y": 0, "w": 6, "h": 4},
+      "targets": [{"refId": "A", "expr": "ayerf_active"}]
+    },
+    {
+      "id": 2, "type": "stat", "title": "Reserved slots",
+      "datasource": {"type": "prometheus", "uid": "ayerf-prom"},
+      "gridPos": {"x": 6, "y": 0, "w": 6, "h": 4},
+      "targets": [{"refId": "A", "expr": "ayerf_reserved"}]
+    },
+    {
+      "id": 3, "type": "stat", "title": "Total slots",
+      "datasource": {"type": "prometheus", "uid": "ayerf-prom"},
+      "gridPos": {"x": 12, "y": 0, "w": 6, "h": 4},
+      "targets": [{"refId": "A", "expr": "ayerf_capacity"}]
+    },
+    {
+      "id": 4, "type": "stat", "title": "Waiting callers",
+      "datasource": {"type": "prometheus", "uid": "ayerf-prom"},
+      "gridPos": {"x": 18, "y": 0, "w": 6, "h": 4},
+      "fieldConfig": {"defaults": {"thresholds": {"steps": [{"value": null, "color": "green"}, {"value": 1, "color": "orange"}]}}},
+      "targets": [{"refId": "A", "expr": "ayerf_queued"}]
+    },
+    {
+      "id": 5, "type": "timeseries", "title": "Worker occupancy",
+      "datasource": {"type": "prometheus", "uid": "ayerf-prom"},
+      "gridPos": {"x": 0, "y": 4, "w": 12, "h": 8},
+      "fieldConfig": {"defaults": {"unit": "percentunit", "min": 0, "max": 1}},
+      "targets": [{"refId": "A", "expr": "ayerf_worker_occupied / ayerf_worker_capacity", "legendFormat": "{{pod}}"}]
+    },
+    {
+      "id": 6, "type": "timeseries", "title": "Workers and call queue",
+      "datasource": {"type": "prometheus", "uid": "ayerf-prom"},
+      "gridPos": {"x": 12, "y": 4, "w": 12, "h": 8},
+      "targets": [
+        {"refId": "A", "expr": "ayerf_workers_ready", "legendFormat": "Ready workers"},
+        {"refId": "B", "expr": "ayerf_worker_replicas", "legendFormat": "Scaler target"},
+        {"refId": "C", "expr": "ayerf_queued", "legendFormat": "Waiting"},
+        {"refId": "D", "expr": "ayerf_callbacks", "legendFormat": "Callbacks"}
+      ]
+    },
+    {
+      "id": 7, "type": "timeseries", "title": "Mean inference time · 1 min",
+      "datasource": {"type": "prometheus", "uid": "ayerf-prom"},
+      "gridPos": {"x": 0, "y": 12, "w": 12, "h": 8},
+      "fieldConfig": {"defaults": {"unit": "s", "min": 0}},
+      "targets": [{"refId": "A", "expr": "rate(ayerf_model_inference_seconds_total[1m]) / rate(ayerf_model_requests_total[1m])", "legendFormat": "{{model}}"}]
+    },
+    {
+      "id": 8, "type": "timeseries", "title": "Mean model queue wait · 1 min",
+      "datasource": {"type": "prometheus", "uid": "ayerf-prom"},
+      "gridPos": {"x": 12, "y": 12, "w": 12, "h": 8},
+      "fieldConfig": {"defaults": {"unit": "s", "min": 0}},
+      "targets": [{"refId": "A", "expr": "rate(ayerf_model_queue_seconds_total[1m]) / rate(ayerf_model_requests_total[1m])", "legendFormat": "{{model}}"}]
+    },
+    {
+      "id": 9, "type": "timeseries", "title": "Metrics targets online",
+      "datasource": {"type": "prometheus", "uid": "ayerf-prom"},
+      "gridPos": {"x": 0, "y": 20, "w": 12, "h": 8},
+      "targets": [{"refId": "A", "expr": "sum by (app) (up)", "legendFormat": "{{app}}"}]
+    },
+    {
+      "id": 10, "type": "timeseries", "title": "Live media sockets",
+      "datasource": {"type": "prometheus", "uid": "ayerf-prom"},
+      "gridPos": {"x": 12, "y": 20, "w": 12, "h": 8},
+      "targets": [{"refId": "A", "expr": "ayerf_media_active", "legendFormat": "{{pod}}"}]
+    }
+  ]
+}

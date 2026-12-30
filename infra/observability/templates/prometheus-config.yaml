@@ -1,0 +1,40 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus
+data:
+  prometheus.yml: |
+    global:
+      scrape_interval: 5s
+      scrape_timeout: 3s
+    scrape_configs:
+      - job_name: ayerf
+        fallback_scrape_protocol: PrometheusText0.0.4
+        kubernetes_sd_configs:
+          - role: pod
+            namespaces:
+              names: [ayerf]
+        relabel_configs:
+          - action: keep
+            source_labels: [__meta_kubernetes_pod_phase, __meta_kubernetes_pod_container_init]
+            regex: 'Running;false'
+          - source_labels: [__meta_kubernetes_pod_label_app]
+            target_label: app
+          - action: keep
+            source_labels: [app]
+            regex: '{{ keys .Values.ports | sortAlpha | join "|" }}'
+          - source_labels: [__meta_kubernetes_pod_name]
+            target_label: pod
+          {{- range $app, $port := .Values.ports }}
+          - source_labels: [app, __meta_kubernetes_pod_ip]
+            regex: '{{ $app }};(.+)'
+            target_label: __address__
+            replacement: '${1}:{{ $port }}'
+          {{- end }}
+      - job_name: inference
+        fallback_scrape_protocol: PrometheusText0.0.4
+        static_configs:
+        {{- range list "stt" "llm" "tts" }}
+          - targets: [{{ . }}.ayerf.svc.cluster.local:8000]
+            labels: {app: {{ . }}}
+        {{- end }}
