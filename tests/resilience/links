@@ -1,0 +1,117 @@
+#!/usr/bin/env python3
+"""Interrupt ARI, then media, during a single live Linphone call."""
+import json
+import os
+import re
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tests/e2e"))
+from customer import Dashboard, speech, wait_for
+from linphone import Phone, STATE
+
+
+# Asterisk sends ApplicationReplaced to the previous subscriber. Wait for the
+# controller to reclaim it. This listener never issues a channel command.
+PROBE = """
+import asyncio, os
+import aiohttp
+
+async def probe():
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as client:
+        headers = {'Authorization': 'Bearer ' + os.environ['SVC_VOICE_AGENT_KEY']}
+        async with client.get('http://backend:3000/internal/server', headers=headers,
+                              allow_redirects=False) as response:
+            response.raise_for_status()
+            config = await response.json()
+        auth = aiohttp.BasicAuth(config['ari_user'], config['ari_password'])
+        async with client.ws_connect('ws://asterisk:8088/ari/events', auth=auth,
+                                     params={'app':config['stasis_app']}, protocols=['ari']) as ws:
+            async with asyncio.timeout(10):
+                while True:
+                    event = await ws.receive_json()
+                    if event.get('type') == 'ApplicationReplaced':
+                        print('the original ARI client reclaimed its subscription')
+                        return
+
+asyncio.run(probe())
+"""
+
+
+def kube(*args):
+    return subprocess.check_output(["kubectl", "-n", "ayerf", *args], text=True, timeout=15).strip()
+
+
+def interrupt_media(api):
+    pool = json.loads(kube("get", "pods", "-l", "app=media-router", "-o", "json"))["items"]
+    if len(pool) != 2 or api.get("/status")["active"] != 1:
+        sys.exit("expected two routers serving just this call")
+    active = []
+    for pod in pool:
+        name = pod["metadata"]["name"]
+        status, = pod["status"]["containerStatuses"]
+        if not status["ready"] or status["name"] != "media-router":
+            sys.exit("wait for both routers to be ready")
+        metrics = kube("get", "--raw", f"/api/v1/namespaces/ayerf/pods/{name}:7860/proxy/metrics")
+        if "ayerf_media_active 1" in metrics.splitlines():
+            active.append(status["containerID"])
+    if len(active) != 1 or not re.fullmatch("containerd://[a-f0-9]{64}", active[0]):
+        sys.exit("could not identify the single active router")
+    subprocess.run(["limactl", "shell", "--workdir", "/", "ayerf", "--", "sudo",
+                    "/usr/local/bin/k3s", "ctr", "--namespace", "k8s.io", "tasks", "kill",
+                    "--signal", "SIGKILL", active[0].split("//")[1]], check=True, timeout=12)
+
+
+def main():
+    if subprocess.run(["pgrep", "-x", "linphone-test"], stdout=subprocess.DEVNULL).returncode == 0:
+        sys.exit("stop the local test phones first")
+    os.environ["KUBECONFIG"] = str(STATE / "kubeconfig")
+    api = Dashboard()
+    status = api.get("/status")
+    if not status["asterisk"] or not status["voice"] or any(
+        status[key] for key in ("active", "reserved", "queued", "callbacks")
+    ):
+        sys.exit("this test needs a healthy, idle call center")
+    with TemporaryDirectory(dir=STATE) as tmp, Phone("1001") as phone:
+        question = speech(Path(tmp) / "hours.wav", "Cumartesi kaça kadar açıksınız?")
+        call_id = api.incoming(phone)
+        path = "/calls/" + call_id
+        api.turns(call_id)
+        before = api.get(path)
+        phone.play(question, wait=False)
+        subprocess.run(
+            ["kubectl", "-n", "ayerf", "exec", "-i", "voice-worker-0", "--", "python", "-"],
+            input=PROBE, text=True, check=True, timeout=20,
+        )
+        wait_for("ARI snapshot", lambda: api.get("/status")["asterisk"])
+        api.turns(call_id, count=2)
+        after = api.get(path)
+        if (not phone.connected or after["endedAt"] or after["status"] != "connected" or
+                any(after[k] != before[k] for k in ("workerId", "epoch", "connectedAt"))):
+            sys.exit("media assignment changed during ARI reconnection")
+        print(f"{call_id} stayed on {after['workerId']} at epoch {after['epoch']} through ARI reconnect", flush=True)
+
+        interrupt_media(api)
+        resumed = api.turns(call_id, count=3)[-1]
+        if not phone.connected or resumed["epoch"] != before["epoch"] + 1:
+            sys.exit("the original phone leg did not recover after losing the router")
+        phone.play(question)
+        reply = api.turns(call_id, count=4)[-1]
+        if not phone.connected or reply["epoch"] != resumed["epoch"]:
+            sys.exit("no reply from the new media session")
+        phone.hangup()
+        wait_for("both recordings", lambda: (
+            (call := api.get(path))["endedAt"] and set(call["recordings"]) == {"caller", "agent"}
+        ))
+        final = api.get(path)
+        if (final["status"] != "completed" or final["connectedAt"] != before["connectedAt"] or
+                sum(e["status"] == "recovering" for e in final["events"]) != 1):
+            sys.exit("expected exactly one media recovery on the same call")
+        print(f"router lost, same phone answered at epoch {reply['epoch']}, both recordings saved")
+
+
+if __name__ == "__main__":
+    main()
