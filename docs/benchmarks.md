@@ -61,6 +61,18 @@ i got 200 answers at 100 calls, but also 48 extra speech fragments. i raised the
 
 on the final run the pool grew from 2 to 20 workers with five calls each. i got 200 answers and no extra fragments. the last answer finished about 11 s after everyone connected. the pool peaked at 2452 millicores and 2862 MiB.
 
+## live Linphone checks
+
+i installed on a fresh VM with cached downloads. the first attempt hit a K3s startup race. i fixed the wait and ran setup again. the next run kept the same keys, workspace and 11 calls.
+
+i checked inbound, outbound and transfer on TLS and SRTP. an untrusted CA and clear RTP both failed. two backend pods received the same dial request and the phone rang once.
+
+i interrupted ARI and the worker stayed put. when i stopped the media router, the same call moved to another worker in about three seconds. on scale-down the retiring worker kept its caller until hangup. the other phone still received speech.
+
+Qwen once interpreted Thursday as Tuesday. i now resolve a plain weekday locally. on the rerun i stopped the worker just after the booking. another worker took over in 3.71 s, repeated the confirmation and answered the next question. the calendar had one entry.
+
+callback 493 kept its place across a restart. it rang before 494 and got a busy signal. 494 then connected. the caller who left the queue got no callback. callback 496 went through.
+
 ## repeat
 
 use an idle installation. these tests temporarily enable a loopback SIP port on the VM. Linphone tests use TLS and SRTP.
