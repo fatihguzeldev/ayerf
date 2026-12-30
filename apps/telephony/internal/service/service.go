@@ -13,6 +13,7 @@ import (
 
 	pb "github.com/fatihguzeldev/ayerf/apps/telephony/gen/telephony/v1"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/backoff"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 )
@@ -45,7 +46,10 @@ func Context() (context.Context, context.CancelFunc) {
 
 func Telephony() (pb.TelephonyClient, func()) {
 	auth := "Bearer " + Env("SVC_VOICE_AGENT_KEY", "")
+	retry := backoff.DefaultConfig
+	retry.MaxDelay = 3 * time.Second
 	conn, err := grpc.NewClient(Env("TELEPHONY_ADDR", "telephony:50051"), grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithConnectParams(grpc.ConnectParams{Backoff: retry, MinConnectTimeout: 2 * time.Second}),
 		grpc.WithUnaryInterceptor(func(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, invoke grpc.UnaryInvoker, opts ...grpc.CallOption) error {
 			ctx, cancel := context.WithTimeout(metadata.AppendToOutgoingContext(ctx, "authorization", auth), 3*time.Second)
 			defer cancel()
