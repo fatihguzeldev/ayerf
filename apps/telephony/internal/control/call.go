@@ -221,13 +221,19 @@ func (c *call) release() bool {
 	c.Connected, c.prepared, c.attached, c.mediaUp = false, false, false, false
 	c.save("", "")
 	c.s.wake()
-	if err := c.a.Hangup(media); err == nil {
-		return true
+	err := c.a.Hangup(media)
+	if c.Closing || c.Status == "transferred" || c.Bridge == "" {
+		if err != nil {
+			log.Printf("call=%s media hangup failed: %v", c.ID, err)
+		}
+		return err == nil
 	}
-	if c.Bridge == "" {
-		return false
-	}
+	// ARI hangup acknowledges the request before the bridge necessarily changes.
 	b, err := c.a.Bridge(c.Bridge)
+	if err == nil && slices.Contains(b.Channels, media) {
+		c.a.Remove(c.Bridge, media)
+		b, err = c.a.Bridge(c.Bridge)
+	}
 	return ari.Missing(err) || err == nil && !slices.Contains(b.Channels, media)
 }
 
@@ -238,6 +244,7 @@ func (c *call) lost() {
 	if c.TransferID != "" {
 		c.transferFailed("failed")
 	}
+	c.LastWorker = ""
 	if !c.release() {
 		c.finish("failed")
 		return
