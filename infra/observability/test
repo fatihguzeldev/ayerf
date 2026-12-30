@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Check the provisioned dashboard and all its queries through the local tunnel."""
 
-from base64 import b64encode
 import json
+from base64 import b64encode
 from pathlib import Path
 from time import monotonic, sleep
+from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
@@ -14,9 +15,10 @@ settings = dict(
 token = b64encode(f"admin:{settings['GRAFANA_PASSWORD']}".encode()).decode()
 
 
-def api(path):
+def api(path, *, authenticated=True):
     request = Request(
-        "http://127.0.0.1:3002/api/" + path, headers={"Authorization": f"Basic {token}"}
+        "http://127.0.0.1:3002/api/" + path,
+        headers={"Authorization": f"Basic {token}"} if authenticated else {},
     )
     with urlopen(request, timeout=5) as response:
         return json.load(response)
@@ -27,7 +29,16 @@ def query(expr):
     return api(path + urlencode({"query": expr}))["data"]["result"]
 
 
-panels = api("dashboards/uid/ayerf")["dashboard"]["panels"]
+dashboard = "dashboards/uid/ayerf"
+try:
+    api(dashboard, authenticated=False)
+except HTTPError as error:
+    if error.code != 401:
+        raise
+else:
+    raise SystemExit("Grafana exposed the dashboard without authentication")
+
+panels = api(dashboard)["dashboard"]["panels"]
 expected = {
     "stt",
     "tts",
