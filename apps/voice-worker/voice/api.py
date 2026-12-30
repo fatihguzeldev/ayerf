@@ -124,6 +124,8 @@ class Models:
                 header = f"X-{name}-Ms"
                 if header in response.headers:
                     key = f"{stage}_{name.lower().replace('-', '_')}_ms"
+                    if name == "First-Token" and key in metrics:
+                        key = f"{stage}_retry_first_token_ms"
                     metrics[key] = metrics.get(key, 0) + float(response.headers[header])
             key = f"{stage}_ms"
             metrics[key] = metrics.get(key, 0) + round(

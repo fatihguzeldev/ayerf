@@ -1,6 +1,7 @@
 import unittest
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
+from voice.api import Models
 from voice.conversation import UNKNOWN, Conversation, parse_tool, slot
 
 
@@ -89,6 +90,104 @@ class ConversationTest(unittest.IsolatedAsyncioTestCase):
         self.models.chat.return_value = "Hangi saat uygundu?"
         await self.call.answer("Evet", {})
         self.assertEqual(self.api.tool.await_count, 1)
+
+    async def test_appointment_retry_only_checks_the_requested_time(self):
+        self.call.heard("Cumartesi akşam beşe kadar açığız.")
+        when = "2027-01-02T11:00"
+        self.models.chat.side_effect = [
+            "Randevunuzu kaydettik.",
+            tool("check_availability", '{"time":"' + when + '"}'),
+        ]
+        self.api.tool.return_value = {"status": "ok", "time": when, "available": True}
+        metrics = {}
+        prompt = await self.call.answer(
+            "O zaman saat 11'e randevu alabilir miyim?", metrics
+        )
+        messages, tools, timings = self.models.chat.await_args.args
+        self.assertEqual(tools, [self.call.tools["check_availability"]])
+        self.assertIs(timings, metrics)
+        self.assertEqual(messages[1:], self.call.history)
+        self.assertIn("11:00", prompt)
+        self.assertIn("onaylıyor", prompt)
+        self.assertIsNone(self.call.pending)
+        self.api.tool.assert_awaited_once_with(
+            "check_availability", {"time": when}, False
+        )
+
+    async def test_failed_repair_cannot_speak_or_execute_an_unverified_action(self):
+        for request, retry in [
+            ("Saat on bire randevu istiyorum.", "Elbette yer var."),
+            ("İkiye randevu alabilir miyim?", tool("transfer")),
+            ("On altı için servis randevusu lütfen.", tool("book_appointment")),
+            (
+                "Randevu için 13:30 olur mu?",
+                tool("check_availability", '{"time":"2027-02-30T13:30"}'),
+            ),
+        ]:
+            with self.subTest(request=request):
+                self.models.chat.reset_mock()
+                self.models.chat.side_effect = ["Kaydettim.", retry]
+                reply = await self.call.answer(request, {})
+                self.assertIn("Hangi gün", reply)
+                self.assertEqual(self.models.chat.await_count, 2)
+                self.api.tool.assert_not_awaited()
+                self.assertIsNone(self.call.proposal)
+
+    async def test_appointment_repair_leaves_faqs_and_non_calendar_agents_alone(self):
+        for question in (
+            "Randevu için saat kaça kadar açıksınız?",
+            "Bir randevu kaç saat sürer?",
+            "Saat üçte açık mısınız?",
+        ):
+            self.models.chat.return_value = "Saat beşe kadar açığız."
+            self.assertEqual(
+                await self.call.answer(question, {}), self.models.chat.return_value
+            )
+        self.call.tools.pop("check_availability")
+        self.models.chat.return_value = "Randevu hizmetimiz bulunmuyor."
+        self.assertEqual(
+            await self.call.answer("Saat 11 için randevu?", {}),
+            self.models.chat.return_value,
+        )
+        self.assertEqual(self.models.chat.await_count, 4)
+
+    async def test_repair_uses_latest_time_and_respects_blocked_calendar(self):
+        request = "Saat dörde randevu mümkün mü?"
+        self.models.chat.side_effect = ["Olur.", "Evet.", "Müsait.", CHECK]
+        self.call.heard(await self.call.answer(request, {}))
+        self.api.tool.return_value = {"status": "ok", "time": WHEN, "available": False}
+        await self.call.answer("Cumartesi saat üçe.", {})
+        self.api.tool.assert_awaited_once_with(
+            "check_availability", {"time": WHEN}, False
+        )
+        self.call.blocked.add("check_availability")
+        self.models.chat.side_effect = ["Yer var."]
+        self.assertEqual(await self.call.answer(request, {}), UNKNOWN)
+        self.assertEqual(self.api.tool.await_count, 1)
+
+    async def test_retry_timings_include_both_requests(self):
+        http = MagicMock()
+        response = http.post.return_value.__aenter__.return_value
+        response.status = 200
+        response.read.return_value = b'{"text":"ok"}'
+        response.headers = {
+            "X-Queue-Ms": "1",
+            "X-Inference-Ms": "8",
+            "X-First-Token-Ms": "4",
+        }
+        models = Models(http)
+        metrics = {}
+        with (
+            patch("voice.api.bearer", return_value={}),
+            patch("voice.api.monotonic", side_effect=[0, 0.01, 0.02, 0.04]),
+        ):
+            await models.chat([], [], metrics)
+            await models.chat([], [], metrics)
+        self.assertEqual(metrics["llm_ms"], 30)
+        self.assertEqual(metrics["llm_queue_ms"], 2)
+        self.assertEqual(metrics["llm_inference_ms"], 16)
+        self.assertEqual(metrics["llm_first_token_ms"], 4)
+        self.assertEqual(metrics["llm_retry_first_token_ms"], 4)
 
     async def test_recovery_uses_persisted_result(self):
         self.config["operations"] = [

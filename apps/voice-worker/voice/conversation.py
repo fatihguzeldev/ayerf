@@ -20,6 +20,14 @@ MONTHS = (
 )
 UNKNOWN = "İşlemin sonucunu doğrulayamadım. Bir yetkiliye danışmanızı öneririm."
 REPEAT = "Sizi tam anlayamadım, tekrar eder misiniz?"
+ASK_TIME = "Önce uygunluğu kontrol edelim. Hangi gün ve saati tercih edersiniz?"
+HOUR = r"(?:[01]?\d|2[0-3]|sıfır|bir|iki|üç|dör[dt]|beş|altı|yedi|sekiz|dokuz|on|yirmi)"
+# Detect an explicit time cue without turning it into a calendar argument ourselves.
+TIME_CUE = re.compile(
+    rf"\b(?:saat|sabah|akşam|öğlen)\s+{HOUR}\b|"
+    rf"\b{HOUR}(?:[.:][0-5]\d|['’]?[ydt]?[ae]|\s+(?:için|buçuk))\b",
+    re.IGNORECASE,
+)
 
 
 def slot(value):
@@ -39,10 +47,13 @@ def confirmation(text):
     )
 
 
-def system_prompt(config):
+def upcoming_dates():
     now = datetime.now(ZoneInfo("Europe/Istanbul"))
     days = [now + timedelta(days=offset) for offset in range(8)]
-    dates = ", ".join(f"{DAYS[d.weekday()]} {d:%Y-%m-%d}" for d in days)
+    return ", ".join(f"{DAYS[d.weekday()]} {d:%Y-%m-%d}" for d in days)
+
+
+def system_prompt(config):
     names = {tool["function"]["name"] for tool in config["tools"]}
     prompt = (
         f"You are {config['name']}. Answer as the business in one short Turkish sentence "
@@ -53,7 +64,7 @@ def system_prompt(config):
         prompt += "\nCall transfer immediately if asked for a human (yetkili, müşteri temsilcisi)."
     if "check_availability" in names:
         prompt += (
-            f"\nToday and upcoming dates: {dates}.\n"
+            f"\nToday and upcoming dates: {upcoming_dates()}.\n"
             "For appointments, call check_availability as soon as the date and time are available, "
             "using 24h local time (3 = 15:00) and the day from prior conversation."
         )
@@ -77,6 +88,16 @@ def parse_tool(response):
     ):
         return call["name"], call["arguments"]
     return None
+
+
+def valid_slot(args):
+    if set(args) != {"time"} or not isinstance(args["time"], str):
+        return False
+    try:
+        dt = datetime.fromisoformat(args["time"])
+    except ValueError:
+        return False
+    return dt.tzinfo is None and dt.isoformat(timespec="minutes") == args["time"]
 
 
 class Conversation:
@@ -155,6 +176,7 @@ class Conversation:
         await self.api.webhook(
             "transcript", role="user", text=text, confirmed=True, metrics=dict(metrics)
         )
+        previous = self.history[-1] if self.history else None
         self.history.append({"role": "user", "content": text})
         pending, self.pending, self.proposal = self.pending, None, None
         confirmed = bool(pending and confirmation(text))
@@ -173,6 +195,38 @@ class Conversation:
             ]
             response = await self.models.chat(messages, offered, metrics)
             call = parse_tool(response)
+            appointment = (
+                re.search(r"\brandevu(?:su)?\b", text, re.IGNORECASE)
+                or (pending and pending[0] == "book_appointment")
+                or previous == {"role": "assistant", "content": ASK_TIME}
+            )
+            missing_check = not call or (
+                call[0] == "check_availability" and not valid_slot(call[1])
+            )
+            if (
+                missing_check
+                and "check_availability" in self.tools
+                and appointment
+                and TIME_CUE.search(text)
+            ):
+                if "check_availability" in self.blocked:
+                    return UNKNOWN
+                # Only a read-only calendar lookup can ground an offer. Discard
+                # the unspoken answer and retry once with the same conversation.
+                repair = (
+                    f"Today and upcoming dates in Istanbul: {upcoming_dates()}. "
+                    "Use the latest time requested by the caller and the day discussed in this conversation. "
+                    "Return only a check_availability tool call with local time YYYY-MM-DDTHH:mm. "
+                    "If the requested day or time is unclear, return UNKNOWN."
+                )
+                retry = await self.models.chat(
+                    [{"role": "system", "content": repair}, *messages[1:]],
+                    [self.tools["check_availability"]],
+                    metrics,
+                )
+                call = parse_tool(retry)
+                if not call or call[0] != "check_availability":
+                    return ASK_TIME
             if not call:
                 if not response or "<" in response or "{" in response:
                     return REPEAT
@@ -180,8 +234,10 @@ class Conversation:
             name, args = call
         if name not in self.tools or name in self.blocked:
             return UNKNOWN
+        if name == "check_availability" and not valid_slot(args):
+            return ASK_TIME
         if not confirmed and name == "book_appointment":
-            return "Önce uygunluğu kontrol edelim. Hangi gün ve saati tercih edersiniz?"
+            return ASK_TIME
         if not confirmed and self.tools[name].get("requires_confirmation"):
             if not isinstance(args.get("id"), str):
                 return REPEAT
