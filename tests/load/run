@@ -63,10 +63,13 @@ def fixtures():
 
 def deploy(args):
     fixed = args.scale == "fixed"
-    workers = max(2, (args.count + 4) // 5)
     synthetic = args.mode == "synthetic"
+    capacity = args.worker_capacity or (5 if synthetic else 3)
+    workers = max(2, (args.count + capacity - 1) // capacity)
+    if workers > 20:
+        sys.exit("use at most 20 workers for this benchmark")
     subprocess.run(["scripts/deploy"], check=True, env={
-        **os.environ, "SYNTHETIC": str(synthetic).lower(), "WORKER_CAPACITY": "5",
+        **os.environ, "SYNTHETIC": str(synthetic).lower(), "WORKER_CAPACITY": str(capacity),
         "MIN_WORKERS": str(workers if fixed else 2), "MAX_WORKERS": str(workers if fixed else 20),
         "MAX_SESSIONS": "100" if synthetic else "10",
     })
@@ -192,6 +195,8 @@ def main():
     parser.add_argument("series", help="one count or comma-separated stages, e.g. 1,10,25")
     parser.add_argument("mode", choices=["synthetic", "real"])
     parser.add_argument("scale", choices=["fixed", "auto"], nargs="?", default="auto")
+    parser.add_argument("--worker-capacity", type=int, choices=(3, 5),
+                        help="slots per worker (default: 5 synthetic, 3 real)")
     args = parser.parse_args()
     try:
         counts = [int(stage) for stage in args.series.split(",")]

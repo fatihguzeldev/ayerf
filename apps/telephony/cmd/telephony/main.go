@@ -29,7 +29,7 @@ func main() {
 		Backend: env("SERVER_BASE_URL", "http://backend:3000"), Router: env("PIPECAT_BASE_URL", "http://media-router:7860"),
 		Key: env("SVC_VOICE_AGENT_KEY", ""), Token: env("PIPECAT_TOKEN", ""),
 		Domain: env("WORKER_DOMAIN", "voice-worker."+env("NAMESPACE", "ayerf")+".svc.cluster.local"),
-		Queue:  time.Duration(service.Positive("QUEUE_SECONDS", 60)) * time.Second, MaxSessions: service.Positive("MAX_SESSIONS", 100),
+		Queue:  time.Duration(service.Positive("QUEUE_SECONDS", 60)) * time.Second, MaxSessions: service.Positive("MAX_SESSIONS", 10),
 		Initial: ari.Config{URL: env("ARI_URL", "http://asterisk:8088/ari"), User: env("ARI_USER", "ayerf"), Password: env("ARI_PASSWORD", ""), App: env("STASIS_APP", "ayerf"), Connection: env("WS_CONNECTION_ID", "voice")},
 	}
 	server := control.New(db, opts)

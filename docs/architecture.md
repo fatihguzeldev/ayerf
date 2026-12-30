@@ -16,7 +16,7 @@ Asterisk opens `/telephony/ws`. the router looks up the channel on the first mes
 
 when slots run out, callers hear a Turkish announcement. after 60 seconds, pressing 1 requests a callback. i keep the original queue ticket.
 
-the scaler counts connected calls, reservations, callers on hold and pending callbacks. to remove a worker, it blocks new reservations on the highest numbered pod. it waits for that worker to confirm it has no calls or reservations left.
+i start two workers with three slots each. the seventh caller triggers a third worker. the tenth needs a fourth. i cap the shared Mac at ten AI sessions. the scaler counts calls, reservations, waiting callers and callbacks. to remove a worker, it blocks new reservations on the highest numbered pod. it waits for that worker to confirm it has no calls or reservations left.
 
 if a worker dies, telephony keeps the caller on the line, detaches the old media channel and tries another worker. a new assignment number invalidates old updates. the replacement reads the transcript and tool results. unconfirmed speech can repeat.
 

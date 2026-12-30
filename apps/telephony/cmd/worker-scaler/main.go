@@ -179,8 +179,8 @@ func main() {
 	c := controller{
 		phone: phone, url: "https://kubernetes.default.svc/apis/apps/v1/namespaces/" + service.Env("NAMESPACE", "ayerf") + "/statefulsets/voice-worker/scale",
 		tokenPath: mount + "token", api: &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}}},
-		floor: service.Positive("MIN_WORKERS", 2), ceiling: service.Positive("MAX_WORKERS", 10),
-		perWorker: service.Positive("WORKER_CAPACITY", 5), maxSessions: service.Positive("MAX_SESSIONS", 100),
+		floor: service.Positive("MIN_WORKERS", 2), ceiling: service.Positive("MAX_WORKERS", 20),
+		perWorker: service.Positive("WORKER_CAPACITY", 3), maxSessions: service.Positive("MAX_SESSIONS", 10),
 	}
 	if c.floor > c.ceiling {
 		log.Fatal("MIN_WORKERS exceeds MAX_WORKERS")

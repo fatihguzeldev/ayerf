@@ -56,7 +56,7 @@ for name in backend telephony asterisk voice-worker ui; do
 done
 helm upgrade --install --server-side=true --force-conflicts ayerf infra/helm/ayerf --namespace ayerf \
   "${images[@]}" --set-string "macIP=$MAC_IP" --set-string "pbxRevision=$rev" \
-  --set "workers.min=${MIN_WORKERS:-2},workers.max=${MAX_WORKERS:-20},workers.capacity=${WORKER_CAPACITY:-5}" \
+  --set "workers.min=${MIN_WORKERS:-2},workers.max=${MAX_WORKERS:-20},workers.capacity=${WORKER_CAPACITY:-3}" \
   --set "workers.initial=${replicas:-${MIN_WORKERS:-2}},workers.synthetic=${SYNTHETIC:-false}" \
   --set "workers.maxSessions=${MAX_SESSIONS:-10},workers.queueSeconds=${QUEUE_SECONDS:-60}" \
   --set-literal "toolOrigins=${TOOL_ORIGINS:-http://backend:3000}"

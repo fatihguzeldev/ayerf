@@ -35,7 +35,7 @@ class Worker:
         self.http = http
         self.models = Models(http, synthetic=os.getenv("SYNTHETIC", "false") == "true")
         self.worker_id = os.environ["HOSTNAME"]
-        self.capacity = int(os.getenv("WORKER_CAPACITY", "5"))
+        self.capacity = int(os.getenv("WORKER_CAPACITY", "3"))
         self.token = os.environ["PIPECAT_TOKEN"]
         self.sessions = {}
         self.tasks = set()
