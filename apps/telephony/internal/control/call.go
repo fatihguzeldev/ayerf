@@ -111,7 +111,8 @@ func (c *call) handle(id string, e ari.Event) {
 		if id != c.Human && id != c.Phone {
 			return
 		}
-		outcome := map[string]string{"BUSY": "busy", "NOANSWER": "timeout", "CHANUNAVAIL": "rejected", "CONGESTION": "rejected", "CANCEL": "cancelled"}[e.DialStatus]
+		// Asterisk sends NOANSWER for SIP 603 too. ChannelDestroyed carries the final cause.
+		outcome := map[string]string{"BUSY": "busy", "CHANUNAVAIL": "rejected", "CONGESTION": "rejected", "CANCEL": "cancelled"}[e.DialStatus]
 		if outcome != "" {
 			c.ended(id, outcome)
 		}

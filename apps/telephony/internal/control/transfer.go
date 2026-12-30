@@ -28,6 +28,14 @@ func (c *call) resolveTransfer(outcome string) {
 	c.Outcomes[c.TransferID] = outcome
 	c.TransferID = ""
 	c.Deadline = time.Time{}
+	switch {
+	case c.Closing:
+		c.save("", "")
+	case outcome == "transferred":
+		c.save("transferred", "")
+	default:
+		c.save("transfer_failed", outcome)
+	}
 	if c.result != nil {
 		c.result <- outcome
 		c.result = nil
@@ -43,7 +51,6 @@ func (c *call) transferFailed(reason string) {
 	c.a.Hangup(c.Human)
 	c.Human = ""
 	c.resolveTransfer(reason)
-	c.save("transfer_failed", reason)
 }
 
 func (c *call) handoff() {
@@ -65,6 +72,5 @@ func (c *call) handoff() {
 		return
 	}
 	c.resolveTransfer("transferred")
-	c.save("transferred", "")
 	c.release()
 }

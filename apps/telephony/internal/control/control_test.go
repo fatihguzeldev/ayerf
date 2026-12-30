@@ -303,7 +303,7 @@ func TestOutboundAndTransfer(t *testing.T) {
 	f.x.events <- ari.Event{Type: "StasisStart", Channel: ari.Channel{ID: "out-" + req.CallId}}
 	f.attach(t, st, r)
 	xfer := &pb.TransferRequest{CallId: r.CallId, Epoch: r.Epoch, WorkspaceId: f.x.workspace, Target: "1002", OperationId: "first"}
-	transfer := func(expected string, answer bool) {
+	transfer := func(expected string, cause int) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
@@ -315,16 +315,23 @@ func TestOutboundAndTransfer(t *testing.T) {
 		waitFor(t, func() bool { return f.status(r.CallId, "transferring") })
 		state, _ := f.lookup(r.CallId)
 		kind := "ChannelDestroyed"
-		if answer {
+		if cause == 0 {
 			kind = "StasisStart"
 		}
-		f.x.events <- ari.Event{Type: kind, Channel: ari.Channel{ID: state.Human}, Cause: 17}
+		if cause == 21 {
+			f.x.events <- ari.Event{Type: "Dial", DialStatus: "NOANSWER", Peer: ari.Channel{ID: state.Human}}
+		}
+		f.x.events <- ari.Event{Type: kind, Channel: ari.Channel{ID: state.Human}, Cause: cause}
 		<-done
 	}
-	transfer("busy", false)
+	transfer("busy", 17)
 	waitFor(t, func() bool { return f.status(r.CallId, "transfer_failed") })
 	xfer.OperationId = "second"
-	transfer("transferred", true)
+	transfer("rejected", 21)
+	xfer.OperationId = "third"
+	transfer("timeout", 19)
+	xfer.OperationId = "last"
+	transfer("transferred", 0)
 	waitFor(t, func() bool { return f.status(r.CallId, "transferred") })
 	if _, err := f.phone.Transfer(f.ctx, xfer); err != nil {
 		t.Fatal(err)
@@ -334,7 +341,7 @@ func TestOutboundAndTransfer(t *testing.T) {
 	waitFor(t, func() bool { f.x.mu.Lock(); defer f.x.mu.Unlock(); return len(f.x.uploaded) == 2 })
 	f.x.mu.Lock()
 	defer f.x.mu.Unlock()
-	if len(f.x.dials) != 4 || !slices.Equal(f.x.tracks, []string{"in", "out"}) || len(f.x.members) != 0 {
+	if len(f.x.dials) != 6 || !slices.Equal(f.x.tracks, []string{"in", "out"}) || len(f.x.members) != 0 {
 		t.Fatalf("unexpected resources: %v %v %v", f.x.dials, f.x.tracks, f.x.members)
 	}
 }
