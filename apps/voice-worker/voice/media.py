@@ -35,7 +35,7 @@ class Listen(FrameProcessor):
         self.conversation = conversation
         self.vad = SileroVADAnalyzer(
             params=VADParams(
-                confidence=0.55, start_secs=0.13, stop_secs=0.48, min_volume=0.3
+                confidence=0.55, start_secs=0.13, stop_secs=0.576, min_volume=0.3
             )
         )
         self.vad.set_sample_rate(8000)
