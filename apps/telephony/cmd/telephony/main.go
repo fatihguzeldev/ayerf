@@ -15,9 +15,14 @@ import (
 func main() {
 	ctx, stop := service.Context()
 	defer stop()
-	db, err := pgxpool.New(ctx, service.Env("DATABASE_URL", ""))
+	config, err := pgxpool.ParseConfig(service.Env("DATABASE_URL", ""))
 	if err != nil {
 		log.Fatal("invalid DATABASE_URL")
+	}
+	config.ConnConfig.ConnectTimeout = 3 * time.Second
+	db, err := pgxpool.NewWithConfig(ctx, config)
+	if err != nil {
+		log.Fatal("invalid database configuration")
 	}
 	env := service.Env
 	opts := control.Options{
@@ -28,10 +33,18 @@ func main() {
 		Initial: ari.Config{URL: env("ARI_URL", "http://asterisk:8088/ari"), User: env("ARI_USER", "ayerf"), Password: env("ARI_PASSWORD", ""), App: env("STASIS_APP", "ayerf"), Connection: env("WS_CONNECTION_ID", "voice")},
 	}
 	server := control.New(db, opts)
+	service.HTTP(":8081", http.NewServeMux(), server.Ready, server.Metrics)
+	for db.Ping(ctx) != nil {
+		log.Print("waiting for PostgreSQL")
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(2 * time.Second):
+		}
+	}
 	if err := server.Start(ctx); err != nil {
 		log.Fatal(err)
 	}
-	service.HTTP(":8081", http.NewServeMux(), server.Ready, server.Metrics)
 	listener, err := net.Listen("tcp", ":50051")
 	if err != nil {
 		log.Fatal(err)
