@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export KUBECONFIG="$PWD/.ayerf/kubeconfig"
+k() { kubectl -n ayerf "$@"; }
+kubectl get nodes
+infra/asterisk/verify.sh
+k exec -i voice-worker-0 -- python - <<'PY'
+from urllib.request import urlopen, Request
+from urllib.error import HTTPError
+import json, os, sys
+
+def check(url, code, key, headers=None, body=None):
+    try:
+        with urlopen(Request(url, body, headers or {}), timeout=5) as response:
+            actual = response.status
+            if actual == code:
+                return response.read()
+    except HTTPError as e:
+        actual = e.code
+    except OSError:
+        sys.exit(f"unreachable, check {key}")
+    if actual != code:
+        sys.exit(f"HTTP {actual}, expected {code}, check {key}")
+
+api = os.getenv("SERVER_BASE_URL","http://backend:3000")
+media = os.getenv("PIPECAT_BASE_URL","http://media-router:7860")
+check(api + "/readyz", 200, "SERVER_BASE_URL")
+check(media + "/readyz", 200, "PIPECAT_BASE_URL")
+for suffix in ("", "?token=invalid"):
+    check(media + "/telephony/ws" + suffix, 401, "TELEPHONY_WS_AUTH")
+for key, url, expected in [
+    ("WEBHOOK_SECRET", api+"/internal/calls/invalid/webhook", 400),
+    ("PIPECAT_TOKEN", media+"/prefetch", 400),
+    ("SVC_VOICE_AGENT_KEY", api+"/internal/server", 200),
+]:
+    body = None if expected == 200 else b"{}"
+    headers = {"Content-Type":"application/json"} if body else {}
+    check(url, 401, key, headers, body)
+    headers["Authorization"] = "Bearer " + os.environ[key]
+    result = check(url, expected, key, headers, body)
+    if key == "SVC_VOICE_AGENT_KEY":
+        config = json.loads(result)
+        for field, value in {"stasis_app":"ayerf", "ws_connection_id":"voice", "ari_url":"http://asterisk:8088/ari", "ari_user":"ayerf"}.items():
+            if config.get(field) != value:
+                sys.exit(f"check {field} in Asterisk settings")
+print("private service endpoints, ARI settings and shared keys match")
+PY
+k exec voice-worker-0 -- python -m voice.doctor
+PYTHONPATH=tests/e2e python3 - <<'PY'
+from customer import Dashboard
+from sys import exit
+client = Dashboard()
+health = client.get("/status")
+for name in ("telephony", "asterisk", "voice", "stt", "llm", "tts", "storage"):
+    if not health[name]:
+        exit(f"{name} is down")
+workspace = client.get("/workspace")
+print(f"workspace ready, {len(workspace['numbers'])} lines, {health['workers']} workers, {health['capacity']} slots")
+PY

@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export KUBECONFIG="$PWD/.ayerf/kubeconfig"
+k() { kubectl -n ayerf "$@"; }
+if [[ $(k get deployment asterisk --ignore-not-found -o jsonpath='{.status.readyReplicas}') == 1 ]]; then
+  channels=$(k exec deploy/asterisk -- asterisk -rx 'core show channels count')
+  if ! grep -q '^0 active channels' <<<"$channels"; then
+    echo 'Finish the active calls before changing the deployment.' >&2
+    exit 1
+  fi
+fi

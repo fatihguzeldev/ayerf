@@ -10,6 +10,9 @@ metadata:
 spec:
   {{- if eq $name "voice-worker" }}
   clusterIP: None
+  {{- end }}
+  {{- if eq $name "voice-worker" "telephony" }}
+  # Pod DNS is needed during registration. Configure must also work when ARI is down.
   publishNotReadyAddresses: true
   {{- end }}
   selector:

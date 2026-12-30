@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ -f .ayerf/kubeconfig && $(limactl list ayerf --format '{{.Status}}') == Running ]]; then
+  scripts/idle
+  infra/observability/down
+  scripts/tunnel down
+  limactl stop ayerf
+fi
+infra/inference/down

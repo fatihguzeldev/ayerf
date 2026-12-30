@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+[[ $(uname -sm) == 'Darwin arm64' ]] || { echo 'Use an Apple Silicon Mac.' >&2; exit 1; }
+for tool in limactl uv uvx kubectl helm docker python3 openssl; do
+  command -v "$tool" >/dev/null || { echo "missing $tool" >&2; exit 1; }
+done
+docker info >/dev/null
+if [[ ! -d /Applications/Linphone.app ]]; then brew install --cask linphone; fi
+scripts/secrets
+scripts/cluster
+scripts/idle
+(
+  . .ayerf/secrets.env
+  export SVC_VOICE_AGENT_KEY
+  infra/inference/up
+)
+scripts/images
+scripts/deploy
+scripts/account
+scripts/tunnel
+infra/observability/up
+scripts/doctor
+scripts/access

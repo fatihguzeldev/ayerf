@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -eu
+. .ayerf/network.env
+echo 'panel     http://127.0.0.1:3001    admin@ayerf.test'
+echo 'metrics   http://127.0.0.1:3002    admin'
+echo "Linphone  sip:$VM_IP:5061;transport=tls    1001 or 1002, SRTP (SDES), PCMU"
+echo "trust     $PWD/.ayerf/tls/ca.pem"
+echo 'local passwords are in .ayerf/secrets.env (DEMO_PASSWORD, GRAFANA_PASSWORD, SIP_1001, SIP_1002)'
+echo 'dial 600 for echo, 101 for the garage, 102 for the shop'
