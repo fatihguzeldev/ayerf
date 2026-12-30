@@ -35,5 +35,10 @@ mac=$(guest getent ahostsv4 host.lima.internal | awk 'NR==1 {print $1}')
 printf 'VM_IP=%s\nMAC_IP=%s\n' "$ip" "$mac" >.ayerf/network.env
 guest sudo cat /etc/rancher/k3s/k3s.yaml | sed "s@https://127.0.0.1:@https://$ip:@" >.ayerf/kubeconfig
 export KUBECONFIG="$PWD/.ayerf/kubeconfig"
+kubectl wait node --all --for=create --timeout=180s
 kubectl wait node --all --for=condition=Ready --timeout=180s
-kubectl rollout status -n kube-system deployment/coredns --timeout=180s
+# K3s installs packaged components asynchronously after the node is ready.
+for component in coredns local-path-provisioner; do
+  kubectl wait -n kube-system --for=create "deployment/$component" --timeout=180s
+  kubectl rollout status -n kube-system "deployment/$component" --timeout=180s
+done
