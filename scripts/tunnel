@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export KUBECONFIG="$PWD/.ayerf/kubeconfig"
+dir=$(limactl list ayerf --format '{{.Dir}}')
+link() { ssh -F "$dir/ssh.config" -S .ayerf/tunnel.sock "$@" lima-ayerf; }
+if [[ ${1:-} == down ]]; then
+  if link -O check 2>/dev/null; then link -O exit; fi
+  exit
+fi
+ip=$(kubectl -n ayerf get svc ui -o jsonpath='{.spec.clusterIP}')
+if link -O check 2>/dev/null; then
+  if [[ $(cat .ayerf/tunnel.ip) == "$ip" ]]; then exit 0; fi
+  link -O exit
+fi
+if lsof -nP -iTCP:3001 -sTCP:LISTEN >/dev/null; then
+  echo 'Port 3001 already in use' >&2
+  exit 1
+fi
+link -o ControlMaster=yes -o ExitOnForwardFailure=yes -fNT -L "127.0.0.1:3001:$ip:8080"
+echo "$ip" > .ayerf/tunnel.ip

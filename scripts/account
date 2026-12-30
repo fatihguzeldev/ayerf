@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export KUBECONFIG="$PWD/.ayerf/kubeconfig"
+. .ayerf/secrets.env
+# Keep the short-lived admin token inside the pod. Never reset an existing user.
+printf '%s' "$DEMO_PASSWORD" | kubectl -n ayerf exec -i deploy/backend -- node --input-type=module -e '
+  import { createHmac } from "node:crypto"
+  import { readFileSync } from "node:fs"
+  const password = readFileSync(0, "utf8")
+  const encode = x => Buffer.from(JSON.stringify(x)).toString("base64url")
+  const data = encode({ alg: "HS256", typ: "JWT" }) + "." +
+    encode({ role: "service_role", exp: Math.floor(Date.now()/1000) + 60 })
+  const sig = createHmac("sha256", process.env.GOTRUE_JWT_SECRET).update(data).digest("base64url")
+  const headers = { Authorization: "Bearer " + data + "." + sig, "Content-Type": "application/json" }
+  const url = "http://auth:9999/admin/users"
+  const email = "admin@ayerf.test"
+  const list = await fetch(url, { headers })
+  if (!list.ok) throw Error("GoTrue admin request returned " + list.status)
+  if (!(await list.json()).users.some(user => user.email === email)) {
+    const user = await fetch(url, { method: "POST", headers, body: JSON.stringify({email, password, email_confirm: true}) })
+    if (!user.ok) throw Error("GoTrue account creation returned " + user.status)
+  }
+  console.log("GoTrue account ready")
+'
