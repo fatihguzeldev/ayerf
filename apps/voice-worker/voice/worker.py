@@ -38,6 +38,7 @@ class Worker:
         self.capacity = int(os.getenv("WORKER_CAPACITY", "5"))
         self.token = os.environ["PIPECAT_TOKEN"]
         self.sessions = {}
+        self.tasks = set()
         self.events = asyncio.Queue()
         self.connected = self.healthy = self.draining = False
 
@@ -126,6 +127,8 @@ class Worker:
             session = Session(assignment, api)
             self.sessions[call] = session
             session.task = asyncio.create_task(self.run_call(session))
+            self.tasks.add(session.task)
+            session.task.add_done_callback(self.tasks.discard)
         elif session and session.assignment.epoch == assignment.epoch:
             if action == "start" and session.attached.is_set():
                 session.started.set()
@@ -167,7 +170,8 @@ class Worker:
         self.sessions.clear()
         for session in sessions:
             session.task.cancel()
-        await asyncio.gather(*(s.task for s in sessions), return_exceptions=True)
+        # A released call may still be delivering its final report.
+        await asyncio.gather(*self.tasks, return_exceptions=True)
         self.events = asyncio.Queue()
 
     async def connect(self):
@@ -176,17 +180,24 @@ class Worker:
         while True:
             try:
                 async with grpc.aio.insecure_channel(target) as channel:
+                    # A Service can exist before its first endpoint during rollout.
+                    await asyncio.wait_for(channel.channel_ready(), timeout=3)
                     client = voice_pb2_grpc.VoiceStub(channel)
                     async for cmd in client.Connect(
                         self.stream(), metadata=(("authorization", auth),)
                     ):
                         self.connected = True
                         self.command(cmd)
+            except TimeoutError:
+                log.warning("TELEPHONY_ADDR is not ready")
             except grpc.aio.AioRpcError as error:
-                log.warning(
-                    "TELEPHONY_ADDR connect: %s (check SVC_VOICE_AGENT_KEY)",
-                    error.code(),
-                )
+                if error.code() in (
+                    grpc.StatusCode.UNAUTHENTICATED,
+                    grpc.StatusCode.PERMISSION_DENIED,
+                ):
+                    log.error("telephony rejected SVC_VOICE_AGENT_KEY")
+                else:
+                    log.warning("telephony control stream closed: %s", error.code())
             finally:
                 await self.disconnect()
             await asyncio.sleep(1)
