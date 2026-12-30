@@ -1,5 +1,7 @@
 # ayerf
 
+https://github.com/user-attachments/assets/2d65cfda-1b55-4f4c-9db9-785ee90d8c61
+
 a local AI call center for Apple Silicon Macs. agents answer and place calls in Turkish.
 
 - assign agents to phone numbers and connect them to your APIs
