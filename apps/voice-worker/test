@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+uv sync --frozen
+.venv/bin/python -m grpc_tools.protoc -I../../proto --python_out=. --grpc_python_out=. ../../proto/voice/v1/voice.proto
+.venv/bin/ruff check voice tests
+exec .venv/bin/python -m unittest discover -s tests
