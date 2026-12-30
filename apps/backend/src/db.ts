@@ -190,7 +190,7 @@ async function seed(db: DB, env: Config) {
   const agents = [
     {
       name: 'Ece', number: '101', greeting: 'Merhaba, ben Ece. Oto servisine hoş geldiniz. Size nasıl yardımcı olabilirim?',
-      instructions: 'Oto servisinde çalışıyorsun. Hafta içi dokuzdan akşam altıya, cumartesi dokuzdan akşam beşe kadar açığız. Pazar kapalıyız. Randevu için önce uygunluğu kontrol et. Tarihi ve saati açıkça söyle, onay aldıktan sonra kaydet. Başarılı kayıt olmadan randevu sözü verme.',
+      instructions: 'Oto servisinde çalışıyorsun. Çalışma saatleri sorulunca o güne ait cümleyi aynen söyle.\nHafta içi sabah dokuzdan akşam altıya kadar açığız.\nPazar günü kapalıyız.\nCumartesi sabah dokuzdan akşam beşe kadar açığız.\n Randevu için önce uygunluğu kontrol et. Tarihi ve saati açıkça söyle, onay aldıktan sonra kaydet. Başarılı kayıt olmadan randevu sözü verme.',
     },
     {
       name: 'Deniz', number: '102', greeting: 'Mağazamıza hoş geldiniz. Ben Deniz. Size nasıl yardımcı olabilirim?',
