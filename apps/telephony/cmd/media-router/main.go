@@ -142,8 +142,13 @@ func (p *router) media(w http.ResponseWriter, r *http.Request) {
 	go pipe(src, dst)
 	go pipe(dst, src)
 	<-done
-	src.Close()
-	dst.Close()
+	// The peers have separate WebSocket handshakes. Notify the surviving
+	// endpoint before interrupting its reader so it sees a close, not EOF.
+	deadline := time.Now().Add(500 * time.Millisecond)
+	for _, peer := range []*websocket.Conn{src, dst} {
+		peer.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseGoingAway, ""), deadline)
+		peer.Close()
+	}
 	<-done
 }
 

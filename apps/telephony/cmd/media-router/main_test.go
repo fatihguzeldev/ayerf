@@ -53,6 +53,10 @@ func TestMedia(t *testing.T) {
 				if e != nil {
 					return
 				}
+				if k == websocket.TextMessage && string(b) == "finish" {
+					ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""), time.Now().Add(time.Second))
+					return
+				}
 				if e = ws.WriteMessage(k, append([]byte(id), b...)); e != nil {
 					return
 				}
@@ -110,6 +114,10 @@ func TestMedia(t *testing.T) {
 		k, b, e := ws.ReadMessage()
 		if e != nil || string(b) != id+"\x00\xff" || k != websocket.BinaryMessage {
 			t.Errorf("wrong worker %x %v", b, e)
+		}
+		ws.WriteMessage(websocket.TextMessage, []byte("finish"))
+		if _, _, err := ws.ReadMessage(); !websocket.IsCloseError(err, websocket.CloseGoingAway) {
+			t.Errorf("expected close frame after worker exit, got %v", err)
 		}
 	}
 	if p.routed.Load() != 2 {
