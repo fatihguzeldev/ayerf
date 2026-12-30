@@ -10,24 +10,43 @@ for tool in brew limactl uv uvx kubectl helm docker python3 openssl clang; do
 done
 openssl version | grep -q '^OpenSSL 3' || { echo 'Install Homebrew openssl@3.' >&2; exit 1; }
 helm version --short | grep -q '^v4' || { echo 'Use Helm 4.' >&2; exit 1; }
-docker info >/dev/null
 if [[ ! -s .ayerf/secrets.env ]] && limactl list --format '{{.Name}}' | grep -qx ayerf; then
   echo 'The ayerf VM already exists. Use its original checkout and .ayerf/secrets.env.' >&2
   exit 1
 fi
-if [[ ! -d /Applications/Linphone.app ]]; then brew install --cask linphone; fi
 scripts/secrets
-scripts/cluster
+log=.ayerf/up.log
+: > "$log"
+echo "ayerf    ·    installation log in $log"
+echo
+step() {
+  local title="$1" start=$SECONDS
+  shift
+  printf '  %-44s' "$title"
+  if "$@" >>"$log" 2>&1; then
+    printf 'ok  %3ds\n' "$((SECONDS-start))"
+  else
+    echo 'failed' >&2
+    tail -n 12 "$log" >&2
+    exit 1
+  fi
+}
+step 'Docker' docker info --format '{{.ServerVersion}}'
+if [[ ! -d /Applications/Linphone.app ]]; then step 'Linphone' brew install --cask linphone; fi
+step 'Rocky Linux 9  /  K3s' scripts/cluster
 scripts/idle
 (
   . .ayerf/secrets.env
   export SVC_VOICE_AGENT_KEY
-  infra/inference/up
+  step 'Whisper  /  Qwen  /  Tiny Voca' infra/inference/up
 )
-scripts/images
-scripts/deploy
-scripts/account
-scripts/tunnel
-infra/observability/up
-scripts/doctor
+step 'ARM64 images' scripts/images
+step 'Asterisk  /  voice workers  /  dashboard' scripts/deploy
+step 'GoTrue account' scripts/account
+step 'local tunnel' scripts/tunnel
+step 'Prometheus  /  Grafana' infra/observability/up
+step 'TLS  /  ARI  /  Turkish speech' scripts/doctor
+echo
+grep -E '^workspace ready,|^Grafana served ' "$log" || true
+echo
 scripts/access
