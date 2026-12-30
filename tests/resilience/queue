@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""Exercise callback consent and a single shared queue on the two demo extensions."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+from time import monotonic, sleep
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tests/e2e"))
+from linphone import Phone
+
+
+def k(*args):
+    return subprocess.check_output(["kubectl", "-n", "ayerf", *args], text=True).strip()
+
+
+def sql(query):
+    return k("exec", "deploy/postgres", "--", "psql", "-U", "postgres",
+             "-d", "ayerf", "-v", "ON_ERROR_STOP=1", "-Atqc", query)
+
+
+def wait(description, condition, seconds=20):
+    deadline = monotonic() + seconds
+    while monotonic() < deadline:
+        result = condition()
+        if result:
+            return result
+        sleep(.2)
+    raise RuntimeError("timeout waiting for " + description)
+
+
+def rollout():
+    k("rollout", "status", "deploy/telephony", "--timeout=120s")
+
+
+def drain(enabled):
+    # Use the production admission fence, including its heartbeat acknowledgement.
+    k("exec", "deploy/backend", "--", "node", "--input-type=module", "-e", """
+        import { Telephony } from "./dist/src/telephony.js"
+        import * as grpc from "@grpc/grpc-js"
+        import { promisify } from "node:util"
+        const client = new Telephony("telephony:50051", grpc.credentials.createInsecure())
+        const auth = new grpc.Metadata()
+        auth.set("authorization", "Bearer " + process.env.SVC_VOICE_AGENT_KEY)
+        const call = (method, data) => promisify(client[method].bind(client))(
+          data, auth, {deadline: Date.now() + 3000})
+        const {workers} = await call("getStatus", {})
+        if (!workers.length) throw Error("missing workers")
+        for (const {workerId} of workers)
+          await call("drain", {workerId, draining: process.argv[1] === "on"})
+        client.close()
+    """, "on" if enabled else "off")
+    if enabled:
+        wait("empty workers", lambda: sql("""
+            SELECT bool_and(drained AND occupied=0) FROM telephony.workers
+            WHERE heartbeat > now()-interval '8 seconds'""") == "t")
+
+
+def status(call):
+    return sql(f"SELECT status FROM public.calls WHERE id='{call}'")
+
+
+def queued(phone):
+    phone.dial("101")
+    return wait("caller " + phone.number, lambda: sql(f"""
+        SELECT id FROM public.calls WHERE target='{phone.number}' AND direction='inbound'
+        AND status='queued' AND ended_at IS NULL"""))
+
+
+def callback(phone):
+    first = queued(phone)
+    phone.dtmf("1")
+    sleep(.3)
+    assert status(first) == "queued", "DTMF outside the offer accepted"
+    wait("callback offer", lambda: status(first) == "callback_offered")
+    phone.dtmf("1")
+    sleep(.3)
+    phone.dtmf("1")
+    wait("callback confirmation", lambda: status(first) == "callback_requested")
+    wait("original leg ending", lambda: phone.status()["idle"])
+    child = wait("outbound child", lambda: sql(f"""
+        SELECT child.id FROM telephony.calls child JOIN telephony.calls src ON child.parent_id=src.id
+        WHERE src.id='{first}' AND src.done AND child.waiting AND child.ticket=src.ticket"""))
+    print(f"one callback with original ticket: {first} -> {child}", flush=True)
+    return child
+
+
+def exercise(replicas):
+    wait("all workers", lambda: ready() == replicas, 60)
+    drain(True)
+    with Phone("1001") as a, Phone("1002") as b:
+        child = callback(a)
+        k("rollout", "restart", "deploy/telephony")
+        rollout()
+        wait("returning workers", lambda: ready() == replicas, 60)
+        assert sql(f"SELECT waiting FROM telephony.calls WHERE id='{child}'") == "t"
+        next_id = queued(b)
+        drain(False)
+        a.wait_incoming(timeout=8)
+        assert status(next_id) == "queued", "later caller skipped callback"
+        a.reject(busy=True)
+        wait("busy callback", lambda: status(child) == "busy")
+        wait("next caller", lambda: status(next_id) == "connected")
+        assert b.connected
+        attempts = sql(f"SELECT count(*) FROM events WHERE call_id='{child}' AND status='ringing'")
+        assert attempts == "1", "unexpected callback attempt count"
+        print("FIFO preserved across restart, one busy callback, next customer connected", flush=True)
+
+        abandoned = queued(a)
+        a.hangup()
+        wait("abandonment", lambda: status(abandoned) == "abandoned")
+        assert sql(f"SELECT count(*) FROM calls WHERE parent_id='{abandoned}'") == "0"
+
+        accepted = callback(a)
+        b.hangup()
+        a.wait_incoming()
+        a.accept()
+        wait("outbound greeting", lambda: sql(f"""
+            SELECT count(*) FROM reports WHERE call_id='{accepted}' AND confirmed AND role='assistant'
+        """) == "1", 45)
+        a.hangup()
+        wait("callback completion", lambda: status(accepted) == "completed")
+        assert sql("SELECT count(*) FROM telephony.calls WHERE NOT done OR worker_id IS NOT NULL") == "0"
+        print("abandonment and answered callback passed", flush=True)
+
+
+def ready():
+    return int(sql("SELECT count(*) FROM telephony.workers WHERE ready AND heartbeat>now()-interval '8 seconds'"))
+
+
+def main():
+    os.chdir(ROOT)
+    os.environ["KUBECONFIG"] = str(ROOT / ".ayerf/kubeconfig")
+    if sql("SELECT count(*) FROM telephony.calls WHERE NOT done") != "0":
+        sys.exit("finish active calls and callbacks before testing the queue")
+    if not k("exec", "deploy/asterisk", "--", "asterisk", "-rx", "core show channels count").startswith("0 active channels"):
+        sys.exit("Asterisk channels are in use")
+    replicas = int(k("get", "sts/voice-worker", "-o", "jsonpath={.spec.replicas}"))
+    scaler = k("get", "deploy/worker-scaler", "-o", "jsonpath={.spec.replicas}")
+    env = json.loads(k("get", "deploy/telephony", "-o", "jsonpath={.spec.template.spec.containers[0].env}"))
+    restore = [v["name"] + "=" + v["value"] for v in env if v["name"] in ("MAX_SESSIONS", "QUEUE_SECONDS")]
+    if len(restore) != 2 or replicas < 1 or ready() != replicas:
+        sys.exit("unexpected settings or incomplete worker pool")
+    try:
+        k("scale", "deploy/worker-scaler", "--replicas=0")
+        k("set", "env", "deploy/telephony", "MAX_SESSIONS=1", "QUEUE_SECONDS=10")
+        rollout()
+        exercise(replicas)
+    finally:
+        try:
+            drain(False)
+        finally:
+            k("set", "env", "deploy/telephony", *restore)
+            k("scale", "deploy/worker-scaler", "--replicas=" + scaler)
+            rollout()
+
+
+if __name__ == "__main__":
+    main()
