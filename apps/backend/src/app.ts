@@ -8,6 +8,7 @@ import { liveUpdates } from './events.js'
 import { probes, statusRoute } from './status.js'
 import type { Storage } from './storage.js'
 import type { Phone } from './telephony.js'
+import { voiceRoutes } from './voice.js'
 import { internalSettings, workspaceRoutes } from './workspace.js'
 
 export function createApp(env: Config, db: DB, phone: Phone, audio: Storage, logger = false) {
@@ -24,6 +25,7 @@ export function createApp(env: Config, db: DB, phone: Phone, audio: Storage, log
   probes(app, db)
   internalSettings(app, db, env)
   internalCalls(app, db, env, audio)
+  voiceRoutes(app, db, env, phone)
   app.register(async api => {
     dashboardAuth(api, db, env)
     statusRoute(api, env, phone, audio)

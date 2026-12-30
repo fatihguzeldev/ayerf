@@ -42,7 +42,7 @@ async function register(db: DB, request: z.infer<typeof registration>, owner?: s
   if (!line || (owner && line.workspaceId !== owner)) throw new HttpError(404, 'Numara bulunamadı.')
   if (parentId) {
     const parent = await requireCall(db, parentId, line.workspaceId)
-    if (direction !== 'outbound' || parent.direction !== 'inbound' || parent.number !== number ||
+    if (direction !== 'outbound' || parent.parentId !== null || parent.number !== number ||
         target !== parent.target || target !== '1001') throw new HttpError(400, 'Geçersiz geri arama.')
   } else if (!owner && direction !== 'inbound') {
     throw new HttpError(400, 'Geri arama için ilk çağrı gerekli.')
