@@ -2,6 +2,8 @@
 
 i built a Turkish call center that runs on one Apple Silicon Mac. call 101 to book a garage visit or 102 to talk to a shop. the agents can call back, use an API and transfer a call to a person.
 
+![ten simultaneous calls with the local models](docs/calls.png)
+
 ## start
 
 i used a 24 GB Mac with Xcode command line tools, Homebrew and Docker Desktop running. the Rocky Linux VM takes 6 cores, 7 GiB of RAM and a sparse 45 GiB disk. the first run downloads the VM, images, Linphone and model weights.
@@ -30,7 +32,7 @@ in **Araçlar**, add a GET tool called `lookup_shipment`. use `http://backend:30
 ## check it
 
 - `make doctor` checks the cluster, keys, a Turkish model round trip and [Grafana](http://127.0.0.1:3002/d/ayerf/capacity). use `admin` and `GRAFANA_PASSWORD`.
-- stop both test phones before `make test-e2e` or `make test-resilience`. these place local calls. the latter kills a worker and temporarily changes capacity.
+- stop both test phones before `make test-e2e` or `make test-resilience`. these place local calls. the latter interrupts ARI, stops a router and a worker, and changes capacity during the test.
 - finish calls before `make down` or another `make up`. the database, audio and models stay on disk.
 
 [call flow](docs/architecture.md) · [decisions](docs/decisions.md) · [measurements](docs/benchmarks.md)
