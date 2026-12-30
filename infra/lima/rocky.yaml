@@ -1,0 +1,21 @@
+minimumLimaVersion: 2.0.0
+vmType: vz
+images:
+  - location: https://dl.rockylinux.org/pub/rocky/9/images/aarch64/Rocky-9-GenericCloud-Base-9.9-20261112.0.aarch64.qcow2
+    arch: aarch64
+    digest: sha256:5fe11a8bb45c1e7e8b51f4dd9bb21c7b79aef29dffcfa61b52b9a82ac1cd1c38
+cpus: 6
+memory: 7GiB
+disk: 45GiB
+mounts: []
+containerd:
+  system: false
+  user: false
+networks:
+  - vzNAT: true
+    interface: sip0
+ssh:
+  loadDotSSHPubKeys: false
+portForwards:
+  - guestIP: 0.0.0.0
+    ignore: true
