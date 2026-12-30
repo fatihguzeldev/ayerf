@@ -1,15 +1,13 @@
 """Control one file-backed Linphone endpoint per context. No microphone or GUI profile is used."""
 import argparse
 import ipaddress
-import os
-from pathlib import Path
 import re
 import select
 import subprocess
 import tempfile
-from time import monotonic, sleep
 import wave
-
+from pathlib import Path
+from time import monotonic, sleep
 
 SOURCE = Path(__file__).resolve()
 STATE = SOURCE.parents[2] / ".ayerf"
@@ -95,8 +93,8 @@ class Phone:
                 rc, registered, state, secure = map(int, line.split()[1:])
                 if rc:
                     raise RuntimeError(f"{command.split()[0]} rejected (call state {state})")
-                return dict(registered=bool(registered), state=state, incoming=state == 1,
-                            connected=state == 8 and bool(secure), idle=state == 0, srtp=bool(secure))
+                return {"registered": bool(registered), "state": state, "incoming": state == 1,
+                            "connected": state == 8 and bool(secure), "idle": state == 0, "srtp": bool(secure)}
             if line.startswith(("call ", "registration ", "media ", "error ")):
                 self.events.append((monotonic(), line))
                 if self.on_event:
@@ -142,6 +140,9 @@ class Phone:
 
     def reject(self, busy=False):
         self._request("busy" if busy else "reject")
+
+    def wait_idle(self, timeout=5):
+        self._wait("idle", timeout)
 
     def hangup(self):
         self._request("hangup")

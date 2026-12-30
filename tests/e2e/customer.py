@@ -1,11 +1,11 @@
 """Shared checks for Linphone calls against the local dashboard."""
-from array import array
 import json
+import wave
+from array import array
 from pathlib import Path
 from time import monotonic, sleep
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
-import wave
 
 from linphone import read_setting
 

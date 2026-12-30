@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Dial Asterisk echo and verify that both test frequencies return, in order."""
+import wave
 from array import array
 from math import cos, pi, sin
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import sleep
-import wave
 
-from linphone import Phone, STATE
+from linphone import STATE, Phone
 
 
 def probe(path):

@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+"""Place local Linphone calls with Turkish speech, then inspect the authenticated call history."""
+import argparse
+import wave
+from array import array
+from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from time import sleep
+from uuid import uuid4
+
+from customer import Dashboard, speech, wait_for
+from linphone import STATE, Phone
+
+
+def check(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+def speech_windows(wav):
+    with wave.open(BytesIO(wav), "rb") as audio:
+        check(audio.getsampwidth() == 2 and audio.getnchannels() == 1, "invalid recording format")
+        samples = array("h", audio.readframes(audio.getnframes()))
+        width = audio.getframerate() // 10
+        return {i for i in range(0, len(samples), width)
+                if sum(abs(v) > 250 for v in samples[i:i + width]) > width // 12}
+
+
+def verify_history(call_id, direction, turns):
+    path = "/calls/" + call_id
+
+    def complete():
+        call = dashboard.get(path)
+        if call["endedAt"] and set(call["recordings"]) == {"caller", "agent"}:
+            return call
+
+    call = wait_for(call_id + ": waiting for both recordings", complete, 45)
+    events = [e["status"] for e in call["events"]]
+    check(call["direction"] == direction and call["status"] == "completed", f"unexpected events: {events}")
+    check(call["duration"] > 0 and "connected" in events, "missing duration or connection event")
+    words = [row["role"] for row in call["transcript"] if row["confirmed"]]
+    check(words and words.count("user") >= turns and words[0] == "assistant", f"unexpected transcript: {words}")
+    audio = [dashboard.get(path + "/recordings/" + track, binary=True) for track in ("caller", "agent")]
+    caller, agent = map(speech_windows, audio)
+    check(len(caller - agent) >= 4 and len(agent - caller) >= 4, "missing speech or duplicated tracks")
+    check(min(agent) < min(caller), "caller spoke before agent audio")
+    print(f"{direction} {call_id}: {call['duration']} s, {len(words)} utterances, WAV bytes {list(map(len, audio))}")
+    return call
+
+
+def respond(call_id, count):
+    answer = dashboard.turns(call_id, count=count)[-1]
+    print("agent:", answer["text"], flush=True)
+    return answer
+
+
+def say(phone, call_id, wav, count=1):
+    phone.play(wav)
+    user = dashboard.turns(call_id, "user", count)[-1]
+    print("caller:", user["text"], flush=True)
+    return user
+
+
+def inbound(work):
+    hours = speech(work / "hours.wav", "Cumartesi kaça kadar açıksınız?")
+    booking = speech(work / "booking.wav", "O zaman saat üçe randevu alabilir miyim?")
+    with Phone(record=work / "received.wav", on_event=print) as caller:
+        call_id = dashboard.incoming(caller)
+        print("inbound", call_id, flush=True)
+        respond(call_id, 1)
+        say(caller, call_id, hours)
+        respond(call_id, 2)
+        say(caller, call_id, booking, 2)
+        respond(call_id, 3)
+        caller.hangup()
+    check(speech_windows((work / "received.wav").read_bytes()), "Linphone received no speech")
+    detail = verify_history(call_id, "inbound", 2)
+    check(any(op["name"] == "check_availability" and op["result"]["status"] == "ok"
+              for op in detail["operations"]), "calendar query was not completed")
+
+
+def outbound(work):
+    hours = speech(work / "hours.wav", "Cumartesi kaça kadar açıksınız?")
+    with Phone(record=work / "out.wav", on_event=print) as caller:
+        call_id = str(uuid4())
+        dashboard.post("/calls", {"id": call_id, "number": "101", "target": "1001"})
+        print("outbound", call_id, flush=True)
+        caller.wait_incoming()
+        sleep(.75)
+        check(not dashboard.get("/calls/" + call_id)["transcript"], "agent spoke before answer")
+        caller.accept()
+        respond(call_id, 1)
+        say(caller, call_id, hours)
+        respond(call_id, 2)
+        caller.hangup()
+    check(speech_windows((work / "out.wav").read_bytes()), "Linphone received no outbound speech")
+    verify_history(call_id, "outbound", 1)
+
+
+def transfer(work, scenario):
+    request = speech(work / "request.wav", "Bir yetkiliyle görüşmek istiyorum.")
+    reply = speech(work / "person.wav", "Merhaba, ben müşteri temsilcisi. Size nasıl yardımcı olabilirim?")
+    caller_file = work / "customer.wav"
+    human_file = work / "operator.wav"
+    with Phone("1001", caller_file, print) as caller, Phone("1002", human_file, print) as human:
+        call_id = dashboard.incoming(caller)
+        print(scenario, call_id, flush=True)
+        respond(call_id, 1)
+        say(caller, call_id, request)
+        human.wait_incoming(timeout=15)
+        if scenario == "transfer":
+            human.accept()
+            wait_for("bridge replacement", lambda: dashboard.get("/calls/" + call_id)["status"] == "transferred")
+            check(caller.connected and human.connected, "missing encrypted media after handoff")
+            human.play(reply)
+            caller.play(request)
+            sleep(.4)
+            caller.hangup()
+            human.wait_idle()
+            expected = "transferred"
+        elif scenario == "cancel":
+            caller.hangup()
+            human.wait_idle()
+            expected = "cancelled"
+        else:
+            if scenario != "timeout":
+                human.reject(busy=scenario == "busy")
+            human.wait_idle(timeout=25)
+            respond(call_id, 2)
+            check(caller.connected, "AI did not resume")
+            caller.hangup()
+            expected = "rejected" if scenario == "reject" else scenario
+
+    call = verify_history(call_id, "inbound", 1)
+    outcomes = [op["result"]["status"] for op in call["operations"] if op["name"] == "transfer"]
+    check(outcomes == [expected], f"transfer outcome {outcomes} instead of {expected}")
+    if scenario == "transfer":
+        check(speech_windows(human_file.read_bytes()), "1002 received no audio")
+        # Only the human speaks during this part of the incoming stream.
+        with wave.open(str(caller_file), "rb") as wav:
+            wav.setpos(max(0, wav.getnframes() - 5 * wav.getframerate()))
+            tail = array("h", wav.readframes(wav.getframerate() * 2))
+            check(sum(abs(v) > 250 for v in tail) > 600, "1001 received no audio after handoff")
+        statuses = [e["status"] for e in call["events"]]
+        check(statuses[-3:] == ["transferring", "transferred", "completed"], "transfer not in call history")
+        check(len(call["transcript"]) == 2, "transcript continued after transfer")
+        check(not any(e["status"] == "recovering" for e in call["events"]), "handoff triggered recovery")
+    print("transfer outcome:", expected, flush=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    cases = ["inbound", "outbound", "transfer", "busy", "reject", "timeout", "cancel"]
+    parser.add_argument("cases", nargs="*", help="defaults to " + ", ".join(cases))
+    args = parser.parse_args()
+    dashboard = Dashboard()
+    for name in args.cases or cases:
+        if name not in cases:
+            parser.error(f"unknown case {name}")
+        with TemporaryDirectory(dir=STATE) as folder:
+            if name in ("inbound", "outbound"):
+                {"inbound": inbound, "outbound": outbound}[name](Path(folder))
+            else:
+                transfer(Path(folder), name)
