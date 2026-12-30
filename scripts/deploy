@@ -49,7 +49,7 @@ for name in backend telephony asterisk voice-worker ui; do
   if [[ $name == voice-worker ]]; then key=worker; fi
   images+=(--set-string "images.$key=$(cat ".ayerf/images/$name")")
 done
-helm upgrade --install ayerf infra/helm/ayerf --namespace ayerf \
+helm upgrade --install --server-side=true --force-conflicts ayerf infra/helm/ayerf --namespace ayerf \
   "${images[@]}" --set-string "macIP=$MAC_IP" --set-string "pbxRevision=$rev" \
   --set "workers.min=${MIN_WORKERS:-2},workers.max=${MAX_WORKERS:-20},workers.capacity=${WORKER_CAPACITY:-5}" \
   --set "workers.initial=${replicas:-${MIN_WORKERS:-2}},workers.synthetic=${SYNTHETIC:-false}" \
