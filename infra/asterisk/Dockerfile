@@ -27,4 +27,6 @@ COPY --from=build /stage/var/lib/ /var/lib/
 RUN mkdir -p /var/run/asterisk /var/log/asterisk /var/spool/asterisk/recording /var/lib/asterisk \
  && chown -R 10001:10001 /var/run/asterisk /var/log/asterisk /var/spool/asterisk /var/lib/asterisk
 USER 10001
-ENTRYPOINT ["/usr/sbin/asterisk","-f","-n","-C","/etc/asterisk/asterisk.conf"]
+COPY --chmod=755 infra/asterisk/console /usr/local/bin/console
+RUN test "$(console echo 'ws://router/path?token=example: failed')" = 'ws://router/path?token=[redacted]: failed'
+ENTRYPOINT ["/usr/local/bin/console","/usr/sbin/asterisk","-f","-n","-C","/etc/asterisk/asterisk.conf"]

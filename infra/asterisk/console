@@ -1,0 +1,3 @@
+#!/bin/bash
+# Asterisk logs the full URL on WebSocket errors. Keep Asterisk as PID 1.
+exec "$@" > >(LC_ALL=C sed -uE 's/([?&]token=)[^&[:space:]:]+/\1[redacted]/g') 2>&1
