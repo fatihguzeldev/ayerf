@@ -20,5 +20,5 @@ for id in 1001 1002; do
 done
 check 'dialplan show 600@phones' 'Echo\('
 check 'moh show classes' 'default'
-if [[ ${1:-} != --pbx-only ]]; then check 'stasis show apps' 'ayerf'; fi
+if [[ ${1:-} != --pbx-only ]]; then check 'ari show apps' 'ayerf'; fi
 echo 'Asterisk checks passed'

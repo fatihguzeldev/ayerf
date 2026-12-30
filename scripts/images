@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+set -euo pipefail
+mkdir -p .ayerf/images
+if ! (($#)); then set -- asterisk telephony backend voice-worker ui; fi
+dir=$(limactl list ayerf --format '{{.Dir}}')
+guest() { ssh -F "$dir/ssh.config" lima-ayerf sudo /usr/local/bin/k3s "$@"; }
+for target in "$@"; do
+  case "$target" in
+    asterisk) path=infra/asterisk ;;
+    load) path=tests/load ;;
+    telephony|backend|ui|voice-worker) path=apps/$target ;;
+    *) echo "unknown image: $target" >&2; exit 2 ;;
+  esac
+  tag=ayerf/$target:local
+  docker build --platform linux/arm64 --provenance=false -f "$path/Dockerfile" -t "$tag" .
+  id=$(docker image inspect --format '{{.Id}}' "$tag" | cut -c8-23)
+  image=ayerf/$target:$id
+  if [[ $target == load ]]; then image=$tag; else docker tag "$tag" "$image"; fi
+  if [[ $target == load ]] || ! guest crictl inspecti "$image" >/dev/null 2>&1; then
+    docker save "$image" | guest ctr images import -
+  fi
+  guest crictl inspecti "$image" >/dev/null
+  printf '%s\n' "$image" > ".ayerf/images/$target"
+done

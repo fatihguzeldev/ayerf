@@ -34,6 +34,9 @@ spec:
       {{- if eq $name "media-router" }}
       terminationGracePeriodSeconds: 3600
       {{- end }}
+      {{- if eq $name "backend" "telephony" }}
+      {{- include "waitForPostgres" $ | nindent 6 }}
+      {{- end }}
       containers:
         - name: {{ $name }}
           {{- if $phone }}

@@ -15,6 +15,9 @@ spec:
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
+      {{- if eq $name "auth" }}
+      {{- include "waitForPostgres" $ | nindent 6 }}
+      {{- end }}
       containers:
         - name: {{ $name }}
           image: {{ index $.Values.images $name }}

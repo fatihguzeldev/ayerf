@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+export KUBECONFIG="$PWD/.ayerf/kubeconfig"
+. .ayerf/network.env
+set -a
+. .ayerf/secrets.env
+set +a
+export VM_IP
+mkdir -p .ayerf/config
+if [[ ! -f .ayerf/region.env ]]; then cp infra/asterisk/regions/local.env.example .ayerf/region.env; fi
+infra/asterisk/install.sh --region .ayerf/region.env --config-src infra/asterisk/config
+infra/asterisk/prompts
+
+kubectl create namespace ayerf --dry-run=client -o yaml | kubectl apply -f -
+k() { kubectl -n ayerf "$@"; }
+publish() {
+  k create "$@" --dry-run=client -o yaml | k apply --server-side --field-manager=ayerf -f -
+}
+secret() {
+  local name=$1
+  shift
+  {
+    for entry in "$@"; do
+      if [[ $entry == *=* ]]; then printf '%s\n' "$entry"; else printf '%s=%s\n' "$entry" "${!entry}"; fi
+    done
+  } >".ayerf/config/$name"
+  publish secret generic "$name" --from-env-file=".ayerf/config/$name"
+}
+pg='@postgres:5432/ayerf?sslmode=disable'
+secret postgres POSTGRES_PASSWORD AUTH_PASSWORD DB_PASSWORD TEL_PASSWORD
+secret auth GOTRUE_JWT_SECRET "GOTRUE_DB_DATABASE_URL=postgresql://supabase_auth_admin:$AUTH_PASSWORD$pg"
+secret storage "ROOT_ACCESS_KEY=$S3_ACCESS_KEY" "ROOT_SECRET_KEY=$S3_SECRET_KEY"
+secret backend "DATABASE_URL=postgresql://backend:$DB_PASSWORD$pg" GOTRUE_JWT_SECRET SVC_VOICE_AGENT_KEY \
+  ARI_PASSWORD WEBHOOK_SECRET KEK S3_ACCESS_KEY S3_SECRET_KEY
+secret telephony "DATABASE_URL=postgresql://telephony:$TEL_PASSWORD$pg" SVC_VOICE_AGENT_KEY ARI_PASSWORD PIPECAT_TOKEN
+secret media-router SVC_VOICE_AGENT_KEY PIPECAT_TOKEN
+secret worker-scaler SVC_VOICE_AGENT_KEY
+secret voice-worker SVC_VOICE_AGENT_KEY PIPECAT_TOKEN WEBHOOK_SECRET
+publish secret generic asterisk-config --from-file=.ayerf/pbx
+publish configmap prompts --from-file=.ayerf/prompts
+rev=$(shasum -a 256 .ayerf/pbx/* .ayerf/prompts/*.ulaw | LC_ALL=C sort | shasum -a 256 | cut -c1-20)
+
+# A deploy must not reset the replica count owned by the autoscaler.
+replicas=$(k get sts voice-worker --ignore-not-found -o jsonpath='{.spec.replicas}')
+images=()
+for name in backend telephony asterisk voice-worker ui; do
+  key=$name
+  if [[ $name == voice-worker ]]; then key=worker; fi
+  images+=(--set-string "images.$key=$(cat ".ayerf/images/$name")")
+done
+helm upgrade --install ayerf infra/helm/ayerf --namespace ayerf \
+  "${images[@]}" --set-string "macIP=$MAC_IP" --set-string "pbxRevision=$rev" \
+  --set "workers.min=${MIN_WORKERS:-2},workers.max=${MAX_WORKERS:-20},workers.capacity=${WORKER_CAPACITY:-5}" \
+  --set "workers.initial=${replicas:-${MIN_WORKERS:-2}},workers.synthetic=${SYNTHETIC:-false}" \
+  --set "workers.maxSessions=${MAX_SESSIONS:-10},workers.queueSeconds=${QUEUE_SECONDS:-60}" \
+  --set-literal "toolOrigins=${TOOL_ORIGINS:-http://backend:3000}"
+for workload in deploy/{postgres,storage,auth,asterisk,telephony,backend,media-router,worker-scaler,ui} sts/voice-worker; do
+  k rollout status "$workload" --timeout=240s
+done

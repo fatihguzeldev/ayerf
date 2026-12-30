@@ -61,7 +61,7 @@
         daemon_reload: true
         state: "{{ 'restarted' if config.changed or binary.changed or installer.changed else 'started' }}"
     - name: wait for the API
-      ansible.builtin.command: k3s kubectl get --raw=/readyz
+      ansible.builtin.command: /usr/local/bin/k3s kubectl get --raw=/readyz
       register: ready
       until: ready.rc == 0
       changed_when: false
