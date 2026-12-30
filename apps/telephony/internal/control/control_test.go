@@ -37,6 +37,7 @@ type exchange struct {
 	dials     []string
 	tracks    []string
 	uploaded  []string
+	failNext  bool
 }
 
 func (x *exchange) http(w http.ResponseWriter, r *http.Request) {
@@ -87,6 +88,11 @@ func (x *exchange) http(w http.ResponseWriter, r *http.Request) {
 	case "/internal/server":
 		w.WriteHeader(404)
 	case "/internal/calls":
+		if x.failNext {
+			x.failNext = false
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
 		write(map[string]string{"workspace_id": x.workspace})
 	case "/ari/channels":
 		var channels []ari.Channel
@@ -392,6 +398,31 @@ func TestRecoveryAndDrain(t *testing.T) {
 	defer f.x.mu.Unlock()
 	if len(f.x.dials) != 2 || len(f.x.tracks) != 2 {
 		t.Errorf("unexpected redial or recording reset %v %v", f.x.dials, f.x.tracks)
+	}
+}
+
+func TestCallbackRegistrationRetry(t *testing.T) {
+	f := integration(t)
+	parent := snapshot{ID: uuid.NewString()}
+	f.insert(&parent)
+	s := New(f.db, f.Options)
+	s.ctx = f.ctx
+	c := &call{s: s, snapshot: snapshot{
+		ID: uuid.NewString(), Parent: parent.ID, Ticket: parent.Ticket, Workspace: f.x.workspace,
+		Direction: "outbound", Number: "101", Target: "1001",
+	}}
+	f.insert(&c.snapshot)
+	f.x.mu.Lock()
+	f.x.failNext = true
+	f.x.mu.Unlock()
+	c.register()
+	if c.Deadline.IsZero() || c.Waiting {
+		t.Fatal("failed registration must schedule a retry before joining the queue")
+	}
+	c.timeout()
+	saved, _ := f.lookup(c.ID)
+	if !saved.Waiting || !saved.Deadline.IsZero() || saved.Ticket != parent.Ticket {
+		t.Fatal("registration retry must leave the callback waiting without a deadline")
 	}
 }
 

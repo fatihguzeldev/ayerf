@@ -80,6 +80,7 @@ func (c *call) register() {
 			return
 		}
 		c.Workspace = result.Workspace
+		c.Deadline = time.Time{} // A successful callback retry waits for capacity without a registration timer.
 	}
 	c.Waiting = true
 	if c.Direction == "inbound" {
