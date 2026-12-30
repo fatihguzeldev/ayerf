@@ -327,6 +327,9 @@ func (c *call) reconcile(live map[string]ari.Channel, members map[string][]strin
 		}
 	}
 	if c.Worker == "" {
+		if c.LostMedia != "" {
+			c.lost()
+		}
 		return
 	}
 	if !c.currentWorker() {

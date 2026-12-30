@@ -212,16 +212,24 @@ func (c *call) connect() {
 // Detach and verify the old media leg before admitting another worker.
 func (c *call) release() bool {
 	if c.Worker == "" {
-		return true
+		return c.LostMedia == "" || c.detach(c.LostMedia)
 	}
 	media := c.Media
 	c.forget(media)
 	c.command(&voice.Command{Action: &voice.Command_Release{Release: c.assignment()}})
 	c.Previous = c.Worker
+	if !c.Closing && c.Status != "transferred" {
+		// Retain the old leg across a restart until the recovery decision is durable.
+		c.LostMedia = media
+	}
 	c.Worker, c.Session, c.Media = "", "", ""
 	c.Connected, c.prepared, c.attached, c.mediaUp = false, false, false, false
 	c.save("", "")
 	c.s.wake()
+	return c.detach(media)
+}
+
+func (c *call) detach(media string) bool {
 	err := c.a.Hangup(media)
 	if c.Closing || c.Status == "transferred" || c.Bridge == "" {
 		if err != nil {
@@ -239,7 +247,7 @@ func (c *call) release() bool {
 }
 
 func (c *call) lost() {
-	if c.Worker == "" {
+	if c.Worker == "" && c.LostMedia == "" {
 		return
 	}
 	if c.TransferID != "" {
@@ -262,6 +270,7 @@ func (c *call) lost() {
 		c.Answered = true
 		c.save("answered", "")
 	}
+	c.LostMedia = ""
 	if c.Recovery {
 		c.offer()
 		return
@@ -358,6 +367,7 @@ func (c *call) finish(reason string) {
 		c.resolveTransfer("cancelled")
 	}
 	c.release()
+	c.LostMedia = ""
 	for _, track := range c.Tracks {
 		name := c.ID + "-" + track
 		if err := c.a.Stop(name); err != nil {

@@ -21,7 +21,7 @@ type snapshot struct {
 	Ticket                                                int64
 	Status                                                string
 	Sequence                                              int
-	Phone, Bridge, Media, Human, Playback                 string
+	Phone, Bridge, Media, Human, Playback, LostMedia      string
 	Worker, Session, Previous, LastWorker                 string
 	Epoch                                                 uint32
 	Waiting, Answered, Connected, Done, Recovery, Closing bool

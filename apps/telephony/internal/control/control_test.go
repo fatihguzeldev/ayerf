@@ -401,6 +401,40 @@ func TestRecoveryAndDrain(t *testing.T) {
 	}
 }
 
+func TestRestartDuringMediaDetach(t *testing.T) {
+	f := integration(t)
+	c := &call{s: f.Server, a: f.ari.Load(), snapshot: snapshot{
+		ID: uuid.NewString(), Workspace: f.x.workspace, Direction: "inbound", Number: "101", Target: "1001",
+		Phone: "caller", Bridge: "bridge", Media: "old", Worker: "voice-worker-0", Epoch: 1,
+		Status: "connected", Connected: true, Answered: true,
+	}}
+	f.insert(&c.snapshot)
+	c.release()
+	saved, _ := f.lookup(c.ID)
+	if saved.Worker != "" || saved.Waiting || saved.Media != "" {
+		t.Fatal("release must revoke the assignment before requeueing")
+	}
+	// Recreate the ARI state if the controller stopped just after that commit.
+	f.x.mu.Lock()
+	f.x.legs["caller"], f.x.legs["old"] = true, true
+	f.x.members["bridge"] = []string{"caller", "old"}
+	f.x.mu.Unlock()
+	f.spawn(saved)
+	if !f.reconcile(f.ari.Load()) {
+		t.Fatal("missing ARI snapshot")
+	}
+	waitFor(t, func() bool { return f.status(c.ID, "recovering") })
+	restored, _ := f.lookup(c.ID)
+	if !restored.Waiting || !restored.Recovery || restored.Deadline.IsZero() || restored.Previous != "voice-worker-0" || restored.LostMedia != "" {
+		t.Fatal("lost the bounded recovery or the previous assignment")
+	}
+	f.x.mu.Lock()
+	defer f.x.mu.Unlock()
+	if f.x.legs["old"] || !slices.Equal(f.x.members["bridge"], []string{"caller"}) {
+		t.Fatal("recovery admitted before the old leg left the bridge")
+	}
+}
+
 func TestCallbackRegistrationRetry(t *testing.T) {
 	f := integration(t)
 	parent := snapshot{ID: uuid.NewString()}
