@@ -9,3 +9,15 @@ if [[ $(k get deployment asterisk --ignore-not-found -o jsonpath='{.status.ready
     exit 1
   fi
 fi
+# A pending callback or a reservation can exist before the first phone rings.
+if [[ $(k get deployment postgres --ignore-not-found -o jsonpath='{.status.readyReplicas}') == 1 ]]; then
+  query() { k exec deploy/postgres -- psql -U postgres -d ayerf -v ON_ERROR_STOP=1 -Atqc "$1"; }
+  installed=$(query "SELECT to_regclass('telephony.calls') IS NOT NULL")
+  if [[ $installed == t ]]; then
+    pending=$(query "SELECT EXISTS(SELECT FROM telephony.calls WHERE NOT done OR worker_id IS NOT NULL)")
+    if [[ $pending != f ]]; then
+      echo 'Finish pending calls and callbacks before changing the deployment.' >&2
+      exit 1
+    fi
+  fi
+fi
