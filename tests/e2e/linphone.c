@@ -7,7 +7,7 @@
 #include <string.h>
 
 static LinphoneCall *active;
-static int registered, secure;
+static int registered, secure, refusal_test;
 
 static void registration(LinphoneCore *core, LinphoneAccount *account, LinphoneRegistrationState state,
                          const char *message) {
@@ -17,7 +17,9 @@ static void registration(LinphoneCore *core, LinphoneAccount *account, LinphoneR
 }
 
 static void changed(LinphoneCore *core, LinphoneCall *call, LinphoneCallState state, const char *message) {
-    printf("call %s %d\n", linphone_call_state_to_string(state), linphone_call_get_reason(call));
+    const LinphoneErrorInfo *info = linphone_call_get_error_info(call);
+    printf("call %s %d %d\n", linphone_call_state_to_string(state), linphone_call_get_reason(call),
+           info ? linphone_error_info_get_protocol_code(info) : 0);
     if (state == LinphoneCallStateEnd || state == LinphoneCallStateError || state == LinphoneCallStateReleased) {
         if (active == call) {
             active = NULL;
@@ -31,7 +33,7 @@ static void changed(LinphoneCore *core, LinphoneCall *call, LinphoneCallState st
         const LinphonePayloadType *codec = linphone_call_params_get_used_audio_payload_type(params);
         secure = codec && !strcasecmp(linphone_payload_type_get_mime_type(codec), "PCMU") &&
                  linphone_call_params_get_media_encryption(params) == LinphoneMediaEncryptionSRTP;
-        if (!secure) {
+        if (!secure || refusal_test) {
             puts("error expected PCMU over SRTP");
             linphone_call_terminate(call);
         } else {
@@ -64,8 +66,9 @@ static int setup(LinphoneCore *core, LinphoneFactory *factory, const char *ca, c
     linphone_transports_set_tls_port(ports, -1);
     int err = linphone_core_set_transports(core, ports);
     linphone_transports_unref(ports);
-    if (err || linphone_core_set_media_encryption(core, LinphoneMediaEncryptionSRTP)) return 1;
-    linphone_core_set_media_encryption_mandatory(core, 1);
+    LinphoneMediaEncryption mode = refusal_test ? LinphoneMediaEncryptionNone : LinphoneMediaEncryptionSRTP;
+    if (err || linphone_core_set_media_encryption(core, mode)) return 1;
+    linphone_core_set_media_encryption_mandatory(core, !refusal_test);
     LinphoneCoreCbs *callbacks = linphone_factory_create_core_cbs(factory);
     linphone_core_cbs_set_call_state_changed(callbacks, changed);
     linphone_core_cbs_set_account_registration_state_changed(callbacks, registration);
@@ -108,6 +111,7 @@ static int connect_account(LinphoneCore *core, LinphoneFactory *f, const char *u
 }
 
 static int command(LinphoneCore *core, const char *host, const char *line) {
+    if (refusal_test && strcmp(line, "dial 600") && strcmp(line, "status")) return -1;
     if (!strcmp(line, "status")) return 0;
     if (!strcmp(line, "hangup")) return active ? linphone_call_terminate(active) : 0;
     if (!strncmp(line, "dial ", 5) && registered && !active) {
@@ -132,7 +136,8 @@ static int command(LinphoneCore *core, const char *host, const char *line) {
 }
 
 int main(int argc, char **argv) {
-    if (argc != 7) return 2;
+    if (argc != 7 && argc != 8) return 2;
+    refusal_test = argc == 8 && !strcmp(argv[7], "verify-rtp-refusal");
     setvbuf(stdin, NULL, _IONBF, 0);
     setvbuf(stdout, NULL, _IOLBF, 0);
     char line[4096];

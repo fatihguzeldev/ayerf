@@ -39,12 +39,13 @@ def compile_helper():
 
 
 class Phone:
-    def __init__(self, number="1001", record=None, on_event=None, ca=None):
+    def __init__(self, number="1001", record=None, on_event=None, ca=None, verify_rtp_refusal=False):
         self.number = str(number)
         if self.number not in ("1001", "1002"):
             raise ValueError("use 1001 or 1002")
         self.record = Path(record).resolve() if record else None
         self.ca = Path(ca or STATE / "tls/ca.pem").resolve()
+        self.verify_rtp_refusal = verify_rtp_refusal
         self.on_event = on_event
         self.events = []
         self.proc = None
@@ -69,7 +70,8 @@ class Phone:
         binary = compile_helper()
         self.home = tempfile.TemporaryDirectory(dir=STATE)
         self.proc = subprocess.Popen(
-            [binary, self.number, host, self.ca, self.record or "", self.home.name + "/", APP / "Resources"],
+            [binary, self.number, host, self.ca, self.record or "", self.home.name + "/", APP / "Resources",
+             *(["verify-rtp-refusal"] if self.verify_rtp_refusal else [])],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0, umask=0o077)
         try:
             self.proc.stdin.write((password + "\n").encode())

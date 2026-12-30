@@ -1,0 +1,27 @@
+#!/usr/bin/env python3
+"""Verify untrusted certificates and a clear RTP offer are both rejected."""
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+
+from linphone import Phone, STATE
+
+with TemporaryDirectory(dir=STATE) as folder:
+    wrong = Path(folder) / "other.pem"
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                    "-subj", "/CN=test CA", "-keyout", Path(folder) / "key", "-out", wrong],
+                   stderr=subprocess.DEVNULL, check=True)
+    try:
+        with Phone(ca=wrong) as phone:
+            raise RuntimeError("registration unexpectedly succeeded with an untrusted CA")
+    except RuntimeError as exc:
+        if "LinphoneRegistrationFailed" not in str(exc):
+            raise
+        print("untrusted CA rejected")
+
+with Phone(verify_rtp_refusal=True, on_event=print) as phone:
+    phone.dial(600, timeout=0)
+    phone._wait("idle", 8)
+    if not any(event.startswith("call ") and event.endswith(" 488") for _, event in phone.events):
+        raise RuntimeError("expected 488 for the clear RTP offer")
+    print("clear RTP rejected")
