@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { ArrowDownLeft, ArrowUpRight, ArrowLeft, Clock3, PhoneCall, PhoneOff, AudioLines, Search, ListOrdered, PhoneForwarded, Users, X, FileText, History } from 'lucide-react'
 import { api, cache, watchCalls } from './api'
-import { duration, day, time, direction, matches, statusName } from './call'
+import { duration, day, time, direction, matches, statusName, turnStatus } from './call'
 import { Player } from './Player'
 import type { Call, Detail, Health } from './types'
 
@@ -86,10 +86,11 @@ function Inspector({ id, open, close }: { id: string; open: (id: string) => void
         {call.transcript.map((line, i) => {
           const agent = line.role === 'assistant'
           const name = agent ? call.agentName : 'Müşteri'
+          const status = turnStatus(call, i)
           return <div key={i} className={'turn ' + (agent ? 'agent' : 'caller')}>
             <span className="avatar">{name[0]}</span>
             <div><h3>{name}<time>{time(line.at, true)}</time></h3>
-              <p>{line.text} {!line.confirmed && <em>· kesildi</em>}</p>
+              <p>{line.text} {status && <em>· {status}</em>}</p>
             </div>
           </div>
         })}

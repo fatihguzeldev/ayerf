@@ -1,4 +1,4 @@
-import type { Call } from './types'
+import type { Call, Detail } from './types'
 
 const statuses: Record<string, string> = {
   requested: 'Başlatılıyor', ringing: 'Çalıyor', answered: 'Yanıtlandı', queued: 'Sırada', reserved: 'Bağlanıyor',
@@ -9,6 +9,15 @@ const statuses: Record<string, string> = {
 }
 export const statusName = (status: string) => statuses[status] ?? status
 export const direction = (call: Call) => call.parentId ? 'Geri arama' : call.direction === 'inbound' ? 'Gelen' : 'Giden'
+
+export function turnStatus(call: Pick<Detail, 'transcript' | 'epoch' | 'status' | 'endedAt'>, index: number) {
+  const line = call.transcript[index]
+  if (line.confirmed) return ''
+  if (line.role !== 'assistant' || index !== call.transcript.length - 1 || call.endedAt || line.epoch < call.epoch) return 'kesildi'
+  // A replacement's transcript can arrive before its connection event.
+  if (line.epoch === call.epoch && ['recovering', 'transferred', 'callback_offered'].includes(call.status)) return 'kesildi'
+  return 'konuşuyor'
+}
 
 export function duration(seconds: number) {
   const total = Math.floor(Math.max(0, seconds))
