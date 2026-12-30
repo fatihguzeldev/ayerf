@@ -47,8 +47,12 @@ def confirmation(text):
     )
 
 
+def today():
+    return datetime.now(ZoneInfo("Europe/Istanbul")).date()
+
+
 def upcoming_dates():
-    now = datetime.now(ZoneInfo("Europe/Istanbul"))
+    now = today()
     days = [now + timedelta(days=offset) for offset in range(8)]
     return ", ".join(f"{DAYS[d.weekday()]} {d:%Y-%m-%d}" for d in days)
 
@@ -98,6 +102,24 @@ def valid_slot(args):
     except ValueError:
         return False
     return dt.tzinfo is None and dt.isoformat(timespec="minutes") == args["time"]
+
+
+def requested_date(text, value):
+    # For a bare weekday and time, calculate the date locally. A model
+    # can return a well-formed timestamp for the wrong day of the week.
+    days = [
+        i for i, day in enumerate(DAYS) if re.search(rf"\b{day}\b", text, re.IGNORECASE)
+    ]
+    if not days:
+        return value
+    if len(days) != 1:
+        return None
+    weekday = days[0]
+    if re.match(rf"^{DAYS[weekday]}(?: günü)?,? saat\b", text.strip(), re.IGNORECASE):
+        now = today()
+        start = now + timedelta(days=(weekday - now.weekday()) % 7)
+        return start.isoformat() + value[10:]
+    return value if datetime.fromisoformat(value).weekday() == weekday else None
 
 
 class Conversation:
@@ -234,8 +256,13 @@ class Conversation:
             name, args = call
         if name not in self.tools or name in self.blocked:
             return UNKNOWN
-        if name == "check_availability" and not valid_slot(args):
-            return ASK_TIME
+        if name == "check_availability":
+            if not valid_slot(args):
+                return ASK_TIME
+            requested = requested_date(text, args["time"])
+            if not requested:
+                return ASK_TIME
+            args = {"time": requested}
         if not confirmed and name == "book_appointment":
             return ASK_TIME
         if not confirmed and self.tools[name].get("requires_confirmation"):

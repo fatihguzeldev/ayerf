@@ -1,4 +1,5 @@
 import unittest
+from datetime import date
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from voice.api import Models
@@ -55,6 +56,32 @@ class ConversationTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("kaydettim", reply)
         self.api.tool.assert_awaited_with("book_appointment", {"time": WHEN}, True)
         self.assertEqual(self.models.chat.await_count, 1)
+
+    async def test_weekday_survives_the_new_year_boundary(self):
+        self.models.chat.return_value = tool(
+            "check_availability", '{"time":"2027-01-05T14:00"}'
+        )
+        when = "2026-12-31T14:00"
+        self.api.tool.return_value = {"status": "ok", "available": True, "time": when}
+        with patch("voice.conversation.today", return_value=date(2026, 12, 30)):
+            prompt = await self.call.answer(
+                "Perşembe saat 14 için randevu almak istiyorum.", {}
+            )
+        self.api.tool.assert_awaited_once_with(
+            "check_availability", {"time": when}, False
+        )
+        self.assertIn("31 Aralık Perşembe günü saat 14:00", prompt)
+        self.call.heard(prompt)
+        self.assertEqual(self.call.pending, ("book_appointment", {"time": when}))
+
+    async def test_conflicting_dates_require_clarification(self):
+        self.models.chat.return_value = CHECK
+        for question in (
+            "Salı veya Cumartesi saat üçe randevu alabilir miyim?",
+            "31 Aralık Perşembe saat 15:00 için randevu istiyorum.",
+        ):
+            self.assertIn("Hangi gün", await self.call.answer(question, {}))
+        self.api.tool.assert_not_awaited()
 
     async def test_model_cannot_confirm_for_caller(self):
         self.models.chat.return_value = tool(
