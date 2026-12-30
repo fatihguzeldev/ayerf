@@ -1,0 +1,14 @@
+.git
+.ayerf
+**/node_modules
+**/.venv
+**/dist
+**/bin
+**/__pycache__
+**/.env*
+**/*.key
+**/*.pem
+**/*.gguf
+**/*.wav
+**/*.pcap*
+**/*.log
