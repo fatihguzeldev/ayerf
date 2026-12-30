@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+mkdir -p .ayerf/cache
+name=ayerf
+version=v1.35.12%2Bk3s1
+download() {
+  local dest=".ayerf/cache/$1" url="$2" sha="$3"
+  if [[ -f "$dest" ]] && echo "$sha  $dest" | shasum -a 256 -c --status; then return; fi
+  curl --fail --location --silent --show-error --retry 4 "$url" -o "$dest.tmp"
+  echo "$sha  $dest.tmp" | shasum -a 256 -c
+  mv "$dest.tmp" "$dest"
+}
+download k3s "https://github.com/k3s-io/k3s/releases/download/$version/k3s-arm64" \
+  9897d9a2f17870384a4360368b9b73d1ab15b719d870c2c6d750ccba6267e333
+download install-k3s "https://raw.githubusercontent.com/k3s-io/k3s/$version/install.sh" \
+  8598e002e61d658fed7b7542fc6d2c66d8da6eae69e088830105d2ee1ffb6d91
+
+if limactl list --format '{{.Name}}' | grep -qx "$name"; then
+  dir=$(limactl list "$name" --format '{{.Dir}}')
+  grep -q 'interface: sip0' "$dir/lima.yaml" || { echo "another VM named $name exists" >&2; exit 1; }
+  if [[ $(limactl list "$name" --format '{{.Status}}') != Running ]]; then
+    limactl start -y "$name"
+  fi
+else
+  limactl start -y --name="$name" infra/lima/rocky.yaml
+fi
+dir=$(limactl list "$name" --format '{{.Dir}}')
+uvx --from ansible-core==2.20.3 ansible-playbook -i "lima-$name," \
+    --ssh-common-args="-F '$dir/ssh.config'" infra/ansible/cluster.yml
+guest() { ssh -F "$dir/ssh.config" "lima-$name" "$@"; }
+ip=$(guest ip -o -4 address show dev sip0 | awk '{split($4,a,"/"); print a[1]; exit}')
+mac=$(guest getent ahostsv4 host.lima.internal | awk 'NR==1 {print $1}')
+[[ $ip =~ ^[0-9.]+$ && $mac =~ ^[0-9.]+$ ]] || { echo 'could not resolve VM networking' >&2; exit 1; }
+printf 'VM_IP=%s\nMAC_IP=%s\n' "$ip" "$mac" >.ayerf/network.env
+guest sudo cat /etc/rancher/k3s/k3s.yaml | sed "s@https://127.0.0.1:@https://$ip:@" >.ayerf/kubeconfig
+export KUBECONFIG="$PWD/.ayerf/kubeconfig"
+kubectl wait node --all --for=condition=Ready --timeout=180s
+kubectl rollout status -n kube-system deployment/coredns --timeout=180s

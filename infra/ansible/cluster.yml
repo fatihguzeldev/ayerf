@@ -1,0 +1,69 @@
+- name: prepare the local K3s node
+  hosts: all
+  become: true
+  gather_facts: false
+  vars:
+    ansible_python_interpreter: /usr/bin/python3
+  tasks:
+    - name: read the VM address reachable by Linphone
+      ansible.builtin.command: ip -4 -j address show dev sip0
+      register: sip_net
+      changed_when: false
+    - name: select the first IPv4 address
+      ansible.builtin.set_fact:
+        sip_ip: "{{ (sip_net.stdout | from_json)[0].addr_info[0].local }}"
+
+    - name: place the verified K3s binary
+      ansible.builtin.copy:
+        src: ../../.ayerf/cache/k3s
+        dest: /usr/local/bin/k3s
+        mode: '0755'
+      register: binary
+    - name: place the K3s service installer
+      ansible.builtin.copy:
+        src: ../../.ayerf/cache/install-k3s
+        dest: /usr/local/sbin/install-k3s
+        mode: '0755'
+      register: installer
+    - name: configure the single node
+      ansible.builtin.file:
+        path: /etc/rancher/k3s
+        state: directory
+        mode: '0700'
+    - name: keep cluster traffic on the local VM network
+      ansible.builtin.copy:
+        dest: /etc/rancher/k3s/config.yaml
+        mode: '0600'
+        content: |
+          node-ip: "{{ sip_ip }}"
+          flannel-iface: sip0
+          tls-san:
+            - "{{ sip_ip }}"
+          disable:
+            - traefik
+            - servicelb
+          write-kubeconfig-mode: "0600"
+      register: config
+    - name: check the service
+      ansible.builtin.stat:
+        path: /etc/systemd/system/k3s.service
+      register: unit
+    - name: install the K3s service with its SELinux policies
+      ansible.builtin.command: /usr/local/sbin/install-k3s server
+      environment:
+        INSTALL_K3S_SKIP_DOWNLOAD: "true"
+        INSTALL_K3S_SKIP_START: "true"
+      when: not unit.stat.exists or binary.changed or installer.changed
+    - name: start K3s
+      ansible.builtin.systemd_service:
+        name: k3s
+        enabled: true
+        daemon_reload: true
+        state: "{{ 'restarted' if config.changed or binary.changed or installer.changed else 'started' }}"
+    - name: wait for the API
+      ansible.builtin.command: k3s kubectl get --raw=/readyz
+      register: ready
+      until: ready.rc == 0
+      changed_when: false
+      retries: 45
+      delay: 2
