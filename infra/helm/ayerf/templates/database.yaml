@@ -1,0 +1,33 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: initdb
+data:
+  roles.sh: |
+    #!/bin/sh
+    set -eu
+    psql -v ON_ERROR_STOP=1 --username postgres --dbname ayerf \
+      --set=backend="$DB_PASSWORD" --set=auth="$AUTH_PASSWORD" --set=phone="$TEL_PASSWORD" <<'SQL'
+    CREATE ROLE backend LOGIN PASSWORD :'backend';
+    CREATE ROLE supabase_auth_admin LOGIN PASSWORD :'auth';
+    CREATE ROLE telephony LOGIN PASSWORD :'phone';
+    CREATE SCHEMA auth AUTHORIZATION supabase_auth_admin;
+    ALTER ROLE supabase_auth_admin SET search_path TO auth;
+    CREATE SCHEMA telephony AUTHORIZATION telephony;
+    GRANT CREATE ON DATABASE ayerf TO telephony, supabase_auth_admin;
+    GRANT CREATE ON SCHEMA public TO backend;
+    SQL
+{{- range $name, $size := dict "postgres" "4Gi" "storage" "12Gi" }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $name }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: {{ $size }}
+{{- end }}

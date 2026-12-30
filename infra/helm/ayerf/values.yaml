@@ -1,0 +1,20 @@
+macIP: 192.168.5.2
+ariIP: 10.42.0.1
+pbxRevision: local
+images:
+  postgres: postgres:17-alpine
+  auth: supabase/gotrue:v2.201.0
+  storage: versity/versitygw:v1.12.0
+  backend: ayerf/backend:local
+  ui: ayerf/ui:local
+  telephony: ayerf/telephony:local
+  worker: ayerf/voice-worker:local
+  asterisk: ayerf/asterisk:local
+workers:
+  min: 2
+  max: 20
+  capacity: 5
+  maxSessions: 10
+  synthetic: false
+  queueSeconds: 60
+toolOrigins: http://backend:3000

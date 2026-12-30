@@ -1,0 +1,88 @@
+{{- $w := .Values.workers }}
+{{- $services := dict "ui" 8080 "backend" 3000 "telephony" 8081 "worker-scaler" 8081 "media-router" 7860 "voice-worker" 7861 }}
+{{- range $name, $port := $services }}
+{{- $worker := eq $name "voice-worker" }}
+{{- $phone := or (eq $name "media-router") (eq $name "telephony") (eq $name "worker-scaler") }}
+---
+apiVersion: apps/v1
+kind: {{ ternary "StatefulSet" "Deployment" $worker }}
+metadata:
+  name: {{ $name }}
+spec:
+  {{- if $worker }}
+  serviceName: voice-worker
+  replicas: {{ $w.initial | default $w.min }}
+  {{- else if eq $name "telephony" "worker-scaler" }}
+  strategy: {type: Recreate}
+  {{- else if eq $name "media-router" "backend" }}
+  replicas: 2
+  strategy:
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
+  {{- end }}
+  selector:
+    matchLabels: {app: {{ $name }}}
+  template:
+    metadata:
+      labels: {app: {{ $name }}}
+    spec:
+      enableServiceLinks: false
+      {{- if eq $name "worker-scaler" }}
+      serviceAccountName: worker-scaler
+      {{- else }}
+      automountServiceAccountToken: false
+      {{- end }}
+      {{- if eq $name "media-router" }}
+      terminationGracePeriodSeconds: 3600
+      {{- end }}
+      containers:
+        - name: {{ $name }}
+          {{- if $phone }}
+          image: {{ $.Values.images.telephony }}
+          command: ["/{{ $name }}"]
+          {{- else if $worker }}
+          image: {{ $.Values.images.worker }}
+          {{- else }}
+          image: {{ index $.Values.images $name }}
+          {{- end }}
+          imagePullPolicy: Never
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: ["ALL"]}
+          {{- if ne $name "ui" }}
+          envFrom:
+            - secretRef: {name: {{ $name }}}
+          env:
+            - {name: NAMESPACE, value: {{ $.Release.Namespace | quote }}}
+            {{- if eq $name "backend" }}
+            - {name: TOOL_ORIGINS, value: {{ $.Values.toolOrigins | quote }}}
+            - {name: S3_ENDPOINT, value: "http://storage:9000"}
+            - {name: S3_BUCKET, value: ayerf}
+            {{- else if eq $name "worker-scaler" }}
+            - {name: MIN_WORKERS, value: {{ $w.min | quote }}}
+            - {name: MAX_WORKERS, value: {{ $w.max | quote }}}
+            {{- else if eq $name "telephony" }}
+            - {name: QUEUE_SECONDS, value: {{ $w.queueSeconds | quote }}}
+            {{- end }}
+            {{- if eq $name "telephony" "worker-scaler" }}
+            - {name: MAX_SESSIONS, value: {{ $w.maxSessions | quote }}}
+            {{- end }}
+            {{- if eq $name "voice-worker" "worker-scaler" }}
+            - {name: WORKER_CAPACITY, value: {{ $w.capacity | quote }}}
+            {{- end }}
+            {{- if eq $name "voice-worker" "media-router" }}
+            - {name: TELEPHONY_WS_AUTH, value: "required"}
+            {{- end }}
+            {{- if $worker }}
+            - {name: SYNTHETIC, value: {{ $w.synthetic | quote }}}
+            {{- end }}
+          {{- end }}
+          readinessProbe:
+            httpGet: {path: /readyz, port: {{ $port }}}
+            periodSeconds: 3
+            timeoutSeconds: 2
+          livenessProbe:
+            httpGet: {path: /healthz, port: {{ $port }}}
+            periodSeconds: 10
+            failureThreshold: 6
+            timeoutSeconds: 3
+{{- end }}

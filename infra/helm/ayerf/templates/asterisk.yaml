@@ -1,0 +1,48 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: asterisk
+spec:
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: asterisk}
+  template:
+    metadata:
+      labels: {app: asterisk}
+      annotations:
+        ayerf/config: {{ .Values.pbxRevision | quote }}
+    spec:
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        fsGroup: 10001
+        runAsNonRoot: true
+      containers:
+        - name: asterisk
+          image: {{ .Values.images.asterisk }}
+          imagePullPolicy: Never
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - {name: config, mountPath: /etc/asterisk, readOnly: true}
+            - {name: prompts, mountPath: /var/lib/asterisk/sounds/ayerf, readOnly: true}
+          readinessProbe:
+            exec:
+              command: ["/usr/sbin/asterisk", "-rx", "core show uptime"]
+            periodSeconds: 5
+      volumes:
+        - name: config
+          secret:
+            secretName: asterisk-config
+            defaultMode: 0440
+        - name: prompts
+          configMap:
+            name: prompts
+            items:
+              - {key: hold.ulaw, path: moh/hold.ulaw}
+              {{- range list "callback" "confirmed" "queue" "recovery" "transfer" }}
+              - {key: {{ . }}.ulaw, path: {{ . }}.ulaw}
+              {{- end }}

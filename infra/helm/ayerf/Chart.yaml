@@ -1,0 +1,4 @@
+apiVersion: v2
+name: ayerf
+version: 0.1.0
+description: Turkish voice agents on a single K3s node

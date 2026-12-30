@@ -1,0 +1,65 @@
+{{- range $name := list "postgres" "storage" "auth" }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+spec:
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: {app: {{ $name }}}
+  template:
+    metadata:
+      labels: {app: {{ $name }}}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      containers:
+        - name: {{ $name }}
+          image: {{ index $.Values.images $name }}
+          envFrom:
+            - secretRef: {name: {{ $name }}}
+          {{- if eq $name "auth" }}
+          env:
+            - {name: GOTRUE_API_HOST, value: "0.0.0.0"}
+            - {name: GOTRUE_API_PORT, value: "9999"}
+            - {name: API_EXTERNAL_URL, value: "http://127.0.0.1:3001/auth"}
+            - {name: GOTRUE_SITE_URL, value: "http://127.0.0.1:3001"}
+            - {name: GOTRUE_DB_DRIVER, value: postgres}
+            - {name: GOTRUE_DB_NAMESPACE, value: auth}
+            - {name: GOTRUE_JWT_AUD, value: authenticated}
+            - {name: GOTRUE_JWT_DEFAULT_GROUP_NAME, value: authenticated}
+            - {name: GOTRUE_JWT_ADMIN_ROLES, value: service_role}
+            - {name: GOTRUE_DISABLE_SIGNUP, value: "true"}
+            - {name: GOTRUE_EXTERNAL_EMAIL_ENABLED, value: "true"}
+            - {name: GOTRUE_MAILER_AUTOCONFIRM, value: "true"}
+          readinessProbe:
+            httpGet: {path: /health, port: 9999}
+          {{- else if eq $name "postgres" }}
+          env:
+            - {name: POSTGRES_DB, value: ayerf}
+            - {name: PGDATA, value: /var/lib/postgresql/data/pgdata}
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "postgres", "-d", "ayerf", "-h", "127.0.0.1"]
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/postgresql/data}
+            - {name: init, mountPath: /docker-entrypoint-initdb.d}
+          {{- else }}
+          args: ["--port", ":9000", "posix", "/data"]
+          readinessProbe:
+            tcpSocket: {port: 9000}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+          {{- end }}
+      {{- if ne $name "auth" }}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: {{ $name }}}
+        {{- if eq $name "postgres" }}
+        - name: init
+          configMap: {name: initdb}
+        {{- end }}
+      {{- end }}
+{{- end }}

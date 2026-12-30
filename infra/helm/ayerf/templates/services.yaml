@@ -1,0 +1,24 @@
+{{- $services := dict
+  "postgres" 5432 "storage" 9000 "auth" 9999 "ui" 8080 "backend" 3000
+  "media-router" 7860 "telephony" 8081 "worker-scaler" 8081 "voice-worker" 7861 }}
+{{- range $name, $port := $services }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+spec:
+  {{- if eq $name "voice-worker" }}
+  clusterIP: None
+  publishNotReadyAddresses: true
+  {{- end }}
+  selector:
+    app: {{ $name }}
+  ports:
+    - name: main
+      port: {{ $port }}
+    {{- if eq $name "telephony" }}
+    - name: grpc
+      port: 50051
+    {{- end }}
+{{- end }}
