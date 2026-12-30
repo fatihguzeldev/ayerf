@@ -21,3 +21,21 @@ i start two workers with three slots each. the seventh caller triggers a third w
 if a worker dies, telephony keeps the caller on the line, detaches the old media channel and tries another worker. a new assignment number invalidates old updates. the replacement reads the transcript and tool results. unconfirmed speech can repeat.
 
 Asterisk records both directions on the caller’s channel. telephony retrieves the WAV files over ARI and sends them to the backend for storage. the panel loads them with the signed-in user’s permissions.
+
+## run locally
+
+start Docker Desktop. the Mac needs Xcode command line tools and Homebrew. the Rocky Linux VM uses 6 cores, 7 GiB of RAM and a sparse 45 GiB disk. the first run downloads Linphone, the VM, images and model weights.
+
+```sh
+brew install lima kubectl helm uv openssl@3
+make up
+make phone
+```
+
+open [the panel](http://127.0.0.1:3001) as `admin@ayerf.test` with `DEMO_PASSWORD` from `.ayerf/secrets.env`. keep `.ayerf` private and with this checkout.
+
+[1001](http://127.0.0.1:3003) uses the Linphone SDK with sample speech. dial 600 for echo, 101 for the garage or 102 for the shop. wait for each reply. for transfers run `make operator` and open [1002](http://127.0.0.1:3004). use **Yeni arama** to call back and **Görüşmeler** to replay either side.
+
+for a microphone call, stop the test phone. use `make access` for the address and CA path. configure Linphone Desktop with `SIP_1001`, TLS on 5061, SRTP with SDES and PCMU. trust the local CA.
+
+`make doctor` checks the services. open [Grafana](http://127.0.0.1:3002/d/ayerf/capacity) with `admin` and `GRAFANA_PASSWORD`. stop both phones before `make test-e2e` or `make test-resilience`. the latter interrupts live test calls. finish calls before `make down`. it keeps the data and models.

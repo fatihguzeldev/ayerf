@@ -13,3 +13,5 @@
 **retries.** i save each tool request before sending it. if a company API times out after a write, the agent reports an unknown result. retrying could place the order twice.
 
 **limits.** losing Asterisk or the VM drops its calls. the local setup trusts the cluster network. TLS and SRTP cover the phone legs. i keep recordings until the local data is removed. the hold loop uses speech unless you supply `.ayerf/hold.ulaw`, a 1–60 second mono 8 kHz μ-law track you can use.
+
+**company APIs.** i allow a list of origins so the agent can only reach approved services. set `TOOL_ORIGINS` before `make up`. to try the local example, add a GET tool in **Araçlar** called `lookup_shipment`. use `http://backend:3000/demo/shipments/{id}`, read `status` and grant access to Deniz. call 102 with tracking number 12345.
