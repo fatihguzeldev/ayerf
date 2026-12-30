@@ -79,6 +79,10 @@ def summarize(count, mode, sip, calls, history):
     if common < 30:
         errors.append("less than 30 seconds of uninterrupted overlap")
     observed = [entry["active"] for entry in history]
+    queued = [c["seconds_to_ai"] for c in calls if c["queued"] and c["seconds_to_ai"] is not None]
+    last_reply = None
+    if len(calls) == count and all(c["connected"] and c["last_reply"] for c in calls):
+        last_reply = round(max(c["last_reply"] for c in calls) - max(c["connected"] for c in calls), 2)
     full = next((i for i, n in enumerate(observed) if n == count), None)
     floor = min((e["active"] for e in history[full:]
                  if e["seconds"] <= history[full]["seconds"] + 30), default=0) if full is not None else 0
@@ -88,6 +92,10 @@ def summarize(count, mode, sip, calls, history):
         "uninterrupted_seconds": round(common, 2), "assigned_per_worker": dict(distribution),
         "seconds_to_full": history[full]["seconds"] if full is not None else None,
         "sampled_worker_pool_peaks": resources(history),
+        "queued_answer_to_ai_seconds": {"median": median(queued) if queued else None, "max": max(queued, default=None)},
+        "user_reports_beyond_two": sum(max(0, c["turns"] - 2) for c in calls),
+        "unconfirmed_assistant_reports": sum(c["interrupted"] for c in calls),
+        "seconds_from_full_to_last_reply_start": last_reply,
         "worker_stage_ms": {key: {"n": len(values), "median": median(values), "max": max(values)}
                             for key, values in stages.items()},
         "reply_ms": {"samples": delays, "missing": max(0, 2 * count - len(delays)),

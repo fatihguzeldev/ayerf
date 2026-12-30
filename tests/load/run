@@ -25,6 +25,21 @@ def sql(query):
                 "-d", "ayerf", "-v", "ON_ERROR_STOP=1", "-Atqc", query)
 
 
+def media_routes():
+    # Sum the counters from both replicas. The Service can return either pod.
+    count = seconds = 0
+    pods = kube("get", "pods", "-l", "app=media-router", "-o", "name").splitlines()
+    for pod in pods:
+        name = pod.split("/", 1)[1]
+        metrics = kube("get", "--raw", f"/api/v1/namespaces/ayerf/pods/{name}:7860/proxy/metrics")
+        for line in metrics.splitlines():
+            if line.startswith("ayerf_media_route_seconds_count "):
+                count += int(line.split()[1])
+            if line.startswith("ayerf_media_route_seconds_sum "):
+                seconds += float(line.split()[1])
+    return count, seconds
+
+
 def fixtures():
     folder = Path(".ayerf/load/fixtures")
     folder.mkdir(parents=True, exist_ok=True)
@@ -131,6 +146,9 @@ def results(where):
        EXISTS(SELECT FROM telephony.calls WHERE id=c.id AND (NOT done OR worker_id IS NOT NULL)) assigned,
        (SELECT count(*) FROM recordings WHERE call_id=c.id) tracks,
        (SELECT count(*) FROM reports WHERE call_id=c.id AND role='user' AND confirmed) turns,
+       (SELECT count(*) FROM reports WHERE call_id=c.id AND role='assistant' AND NOT confirmed) interrupted,
+       (SELECT extract(epoch from max(at)) FROM reports WHERE call_id=c.id AND role='assistant'
+         AND confirmed AND metrics ? 'llm_ms') last_reply,
        (SELECT coalesce(json_agg(metrics ORDER BY at),'[]') FROM reports
          WHERE call_id=c.id AND role='assistant' AND confirmed AND metrics IS NOT NULL) metrics
       FROM public.calls c WHERE {where} ORDER BY target
@@ -150,11 +168,15 @@ def trial(args, count):
     hold = 60 if args.mode == "real" else (42 + (count // 5 * 3 if args.scale == "auto" else 0))
     stamp = float(sql("SELECT extract(epoch FROM clock_timestamp())"))
     where = f"started_at >= to_timestamp({stamp}) AND direction='inbound' AND number='101' AND target ~ '^2[01][0-9]{{2}}$'"
+    start_routes, start_seconds = media_routes()
     start(count, hold)
     sip, history = measure(count, out, where, hold)
     calls = results(where)
     (out / "calls.json").write_text(json.dumps(calls, indent=2))
     summary = summarize(count, args.mode, sip, calls, history)
+    routes, seconds = media_routes()
+    routed = routes - start_routes
+    summary["router_setup_ms_mean"] = round(1000 * (seconds - start_seconds) / routed, 2) if routed == count else None
     channels = kube("exec", "deploy/asterisk", "--", "asterisk", "-rx", "core show channels count")
     summary["channels"] = channels
     if not channels.startswith("0 active channels"):

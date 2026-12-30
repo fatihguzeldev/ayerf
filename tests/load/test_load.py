@@ -14,7 +14,7 @@ class TestLoad(unittest.TestCase):
         turn = {"stt_ms": 0, "llm_ms": 0, "tts_ms": 0}
         c = dict(target="2001", worker="0", answered=1, connected=2, ended=35,
                  metrics=[turn, turn], turns=2, tracks=2, status="completed",
-                 queued=False, callback_requested=False, abandoned=False,
+                 queued=False, callback_requested=False, abandoned=False, last_reply=16, interrupted=0,
                  recovered=False, assigned=False, bad_epoch=False)
         samples = [dict(active=1, seconds=2, usage=["voice-worker-0 100m 102Mi", "voice-worker-1 25m 110Mi"]),
                    dict(active=1, seconds=32)]
@@ -23,6 +23,12 @@ class TestLoad(unittest.TestCase):
         self.assertEqual(report["sampled_worker_pool_peaks"]["cpu_millicores"], 125)
         self.assertEqual(report["worker_stage_ms"]["llm_ms"]["n"], 2)
         self.assertEqual(report["reply_ms"]["median"], 850)
+        self.assertEqual(report["seconds_from_full_to_last_reply_start"], 14)
+        noisy = summarize(1, "synthetic", sip,
+                          [{**c, "queued": True, "turns": 3, "seconds_to_ai": 2, "interrupted": 1}], samples)
+        self.assertEqual(noisy["queued_answer_to_ai_seconds"]["median"], 2)
+        self.assertEqual(noisy["user_reports_beyond_two"], 1)
+        self.assertEqual(noisy["unconfirmed_assistant_reports"], 1)
         self.assertFalse(summarize(1, "real", sip, [c], samples)["passed"])
         for change in (dict(recovered=True), dict(ended=28), dict(tracks=1),
                        dict(bad_epoch=True), dict(metrics=[turn]), dict(assigned=True)):
