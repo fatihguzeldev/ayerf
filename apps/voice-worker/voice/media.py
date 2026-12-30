@@ -195,15 +195,26 @@ async def run_media(socket, conversation, recovery):
         await pipeline.queue_frame(Line(intro, monotonic()))
 
     async def receive():
+        last_audio = monotonic()
+        stop = listener.vad.params.stop_secs
+        poll = 0.1
         while not socket.closed:
             try:
-                message = await socket.receive(timeout=0.1)
+                message = await socket.receive(timeout=poll)
             except TimeoutError:
-                # Some phone endpoints stop sending RTP during silence.
-                if listener.speaking:
-                    await pipeline.queue_frame(InputAudioRawFrame(bytes(1600), 8000, 1))
+                # A delayed packet can still contain speech. Only backfill a gap
+                # after a full VAD stop interval without audio (phone DTX).
+                if not listener.speaking:
+                    continue
+                if last_audio is not None and monotonic() - last_audio < stop:
+                    continue
+                silence = stop if last_audio is not None else poll
+                last_audio = None
+                for _ in range(round(silence / 0.02)):
+                    await pipeline.queue_frame(InputAudioRawFrame(bytes(320), 8000, 1))
                 continue
             if message.type == WSMsgType.BINARY:
+                last_audio = monotonic()
                 await pipeline.queue_frame(
                     InputAudioRawFrame(audioop.ulaw2lin(message.data, 2), 8000, 1)
                 )
