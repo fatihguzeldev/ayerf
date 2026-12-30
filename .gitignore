@@ -1,0 +1,31 @@
+# local state, credentials and model weights
+.ayerf/
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+*.kubeconfig
+*.gguf
+*.safetensors
+*.pt
+*.onnx
+*.wav
+*.pcap
+*.pcapng
+*.log
+
+# build and test output
+node_modules/
+dist/
+coverage/
+bin/
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+*.tsbuildinfo
+.DS_Store
