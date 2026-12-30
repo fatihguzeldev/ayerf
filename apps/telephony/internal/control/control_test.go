@@ -352,6 +352,20 @@ func TestOutboundAndTransfer(t *testing.T) {
 	}
 }
 
+func TestRecoveryWaitsForAnnouncementBeforeContactingRouter(t *testing.T) {
+	// A worker can acknowledge its assignment while the failed router
+	// is still in service discovery. No prefetch or media dial is safe yet.
+	c := &call{snapshot: snapshot{Status: "reserved", Recovery: true, Playback: "notice"}, s: &Server{}}
+	c.ready()
+	if !c.prepared {
+		t.Fatal("lost the replacement worker's acknowledgement")
+	}
+	c.handle("earlier", ari.Event{Type: "PlaybackFinished"})
+	if c.Playback != "notice" {
+		t.Fatal("unrelated playback ended the announcement")
+	}
+}
+
 func TestRecoveryAndDrain(t *testing.T) {
 	f := integration(t)
 	primary := f.worker(t, 0)

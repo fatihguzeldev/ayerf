@@ -16,6 +16,15 @@ func (c *call) ready() {
 		return
 	}
 	c.prepared = true
+	// Reserve the replacement immediately, but let the announcement finish
+	// before contacting the router. K3s may still route to the failed pod.
+	if c.Recovery && c.Playback != "" {
+		return
+	}
+	c.route()
+}
+
+func (c *call) route() {
 	err := c.s.json("POST", c.s.Router+"/prefetch", c.s.Token, map[string]any{"call_id": c.ID, "epoch": c.Epoch}, nil)
 	if err != nil {
 		log.Printf("call=%s prefetch failed: %v", c.ID, err)
@@ -92,8 +101,8 @@ func (c *call) handle(id string, e ari.Event) {
 			c.finish("callback_requested")
 		case c.Status == "queued":
 			c.a.Action(c.Phone, "moh")
-		case c.Recovery && !c.Connected:
-			c.connect()
+		case c.Recovery && c.Status == "reserved" && c.prepared:
+			c.route()
 		}
 	case "StasisStart":
 		switch id {
