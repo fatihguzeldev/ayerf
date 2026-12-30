@@ -48,12 +48,19 @@ PY
 k exec voice-worker-0 -- python -m voice.doctor
 PYTHONPATH=tests/e2e python3 - <<'PY'
 from customer import Dashboard
-from sys import exit
+from time import monotonic, sleep
 client = Dashboard()
-health = client.get("/status")
-for name in ("telephony", "asterisk", "voice", "stt", "llm", "tts", "storage"):
-    if not health[name]:
-        exit(f"{name} is down")
+# After a rollout, the API can still be reconnecting to the new ARI owner.
+deadline = monotonic() + 20
+services = ("telephony", "asterisk", "voice", "stt", "llm", "tts", "storage")
+while True:
+    health = client.get("/status")
+    down = [name for name in services if not health[name]]
+    if not down:
+        break
+    if monotonic() >= deadline:
+        raise SystemExit("unavailable after rollout: " + ", ".join(down))
+    sleep(1)
 workspace = client.get("/workspace")
 print(f"workspace ready, {len(workspace['numbers'])} lines, {health['workers']} workers, {health['capacity']} slots")
 PY
