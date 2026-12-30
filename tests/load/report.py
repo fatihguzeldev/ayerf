@@ -1,6 +1,22 @@
 """Join the caller measurements to the exact set of calls admitted during this run."""
-from collections import Counter
+from collections import Counter, defaultdict
 from statistics import median
+
+
+def resources(history):
+    peaks = {}
+    for sample in history:
+        total = Counter()
+        for line in sample.get("usage") or []:
+            columns = line.split()
+            if len(columns) != 3 or not columns[0].startswith("voice-worker-"):
+                continue
+            _, cpu, memory = columns
+            if cpu.endswith("m") and memory.endswith("Mi"):
+                total.update(cpu_millicores=int(cpu[:-1]), memory_mib=int(memory[:-2]), workers=1)
+        for key, value in total.items():
+            peaks[key] = max(peaks.get(key, 0), value)
+    return peaks or None
 
 
 def summarize(count, mode, sip, calls, history):
@@ -10,6 +26,7 @@ def summarize(count, mode, sip, calls, history):
     coverage = Counter()
     overlap = []
     distribution = Counter()
+    stages = defaultdict(list)
     errors = []
     if sip["sipp"] or set(clients) != expected or len(clients) != count:
         errors.append("incomplete SIP session set")
@@ -28,6 +45,10 @@ def summarize(count, mode, sip, calls, history):
             turn for turn in call["metrics"]
             if all(stage + "_ms" in turn for stage in ("stt", "llm", "tts"))
         ]
+        for turn in measured:
+            for key, value in turn.items():
+                if key.endswith("_ms"):
+                    stages[key].append(value)
         if len(measured) >= 2 and call["turns"] >= 2:
             coverage["two_turns"] += 1
         else:
@@ -66,6 +87,9 @@ def summarize(count, mode, sip, calls, history):
         "counts": dict(coverage), "peak": peak, "sampled_minimum_30s": floor,
         "uninterrupted_seconds": round(common, 2), "assigned_per_worker": dict(distribution),
         "seconds_to_full": history[full]["seconds"] if full is not None else None,
+        "sampled_worker_pool_peaks": resources(history),
+        "worker_stage_ms": {key: {"n": len(values), "median": median(values), "max": max(values)}
+                            for key, values in stages.items()},
         "reply_ms": {"samples": delays, "missing": max(0, 2 * count - len(delays)),
                      "median": median(delays) if delays else None,
                      "max": max(delays, default=None)},

@@ -71,13 +71,13 @@ def deploy(args):
         sys.exit("test loopback transport unavailable")
 
 
-def start(count):
+def start(count, hold):
     spec = {
-        "restartPolicy": "Never", "activeDeadlineSeconds": 155,
+        "restartPolicy": "Never", "activeDeadlineSeconds": hold + 50,
         "automountServiceAccountToken": False, "hostNetwork": True,
         "containers": [{
             "name": "caller", "image": "ayerf/load:local", "imagePullPolicy": "Never",
-            "args": [str(count)], "securityContext": {"runAsNonRoot": True, "allowPrivilegeEscalation": False,
+            "args": [str(count), str(hold)], "securityContext": {"runAsNonRoot": True, "allowPrivilegeEscalation": False,
                                                      "capabilities": {"drop": ["ALL"]}},
             "volumeMounts": [{"name": "samples", "mountPath": "/samples", "readOnly": True}],
         }],
@@ -87,17 +87,17 @@ def start(count):
     kube("create", "-f", "-", data=json.dumps(pod))
 
 
-def measure(count, out, where):
+def measure(count, out, where, hold):
     started = time.monotonic()
     history = []
     signalled = False
-    while time.monotonic() - started < 160:
+    while time.monotonic() - started < hold + 55:
         phase = kube("get", "pod/sip-load", "-o", "jsonpath={.status.phase}")
         if phase in ("Succeeded", "Failed"):
             break
         active = int(sql(f"SELECT count(*) FROM public.calls WHERE {where} AND connected_at IS NOT NULL AND ended_at IS NULL"))
         elapsed = round(time.monotonic() - started, 2)
-        if phase == "Running" and not signalled and (active == count or elapsed >= 45):
+        if phase == "Running" and not signalled and (active == count or elapsed >= hold - 32):
             kube("exec", "sip-load", "--", "touch", "/tmp/connected")
             signalled = True
         sample = {"seconds": elapsed, "active": active}
@@ -143,13 +143,40 @@ def results(where):
         time.sleep(2)
 
 
+def trial(args, count):
+    out = Path(".ayerf/load") / (time.strftime("%Y%m%d-%H%M%S") + f"-{args.mode}-{count}-{args.scale}")
+    out.mkdir()
+    print(out, flush=True)
+    hold = 60 if args.mode == "real" else (42 + (count // 5 * 3 if args.scale == "auto" else 0))
+    stamp = float(sql("SELECT extract(epoch FROM clock_timestamp())"))
+    where = f"started_at >= to_timestamp({stamp}) AND direction='inbound' AND number='101' AND target ~ '^2[01][0-9]{{2}}$'"
+    start(count, hold)
+    sip, history = measure(count, out, where, hold)
+    calls = results(where)
+    (out / "calls.json").write_text(json.dumps(calls, indent=2))
+    summary = summarize(count, args.mode, sip, calls, history)
+    channels = kube("exec", "deploy/asterisk", "--", "asterisk", "-rx", "core show channels count")
+    summary["channels"] = channels
+    if not channels.startswith("0 active channels"):
+        summary["passed"] = False
+        summary["errors"].append("channels still active")
+    print(json.dumps(summary, indent=2))
+    (out / "summary.json").write_text(json.dumps(summary, indent=2))
+    return summary["passed"]
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("count", type=int)
+    parser.add_argument("series", help="one count or comma-separated stages, e.g. 1,10,25")
     parser.add_argument("mode", choices=["synthetic", "real"])
     parser.add_argument("scale", choices=["fixed", "auto"], nargs="?", default="auto")
     args = parser.parse_args()
-    if not 1 <= args.count <= (100 if args.mode == "synthetic" else 10):
+    try:
+        counts = [int(stage) for stage in args.series.split(",")]
+    except ValueError:
+        parser.error("expected comma-separated integers")
+    args.count = max(counts)
+    if min(counts)<1 or args.count > (100 if args.mode == "synthetic" else 10):
         parser.error("use 1–100 synthetic or 1–10 real calls")
     os.chdir(Path(__file__).resolve().parents[2])
     os.environ["KUBECONFIG"] = str(Path(".ayerf/kubeconfig").resolve())
@@ -162,28 +189,15 @@ def main():
         sys.exit("finish Asterisk calls before changing its configuration")
     if sql("SELECT count(*) FROM telephony.calls WHERE NOT done") != "0":
         sys.exit("finish active or queued calls before changing Asterisk configuration")
-    out = Path(".ayerf/load") / (time.strftime("%Y%m%d-%H%M%S") + f"-{args.mode}-{args.count}-{args.scale}")
-    out.mkdir()
-    print(out, flush=True)
     kube("create", "configmap", "load-samples", "--from-file=" + str(samples))
     try:
         config.write_bytes(Path("tests/load/pjsip-load.conf").read_bytes())
         deploy(args)
-        stamp = float(sql("SELECT extract(epoch FROM clock_timestamp())"))
-        where = f"started_at >= to_timestamp({stamp}) AND direction='inbound' AND number='101' AND target ~ '^2[01][0-9]{{2}}$'"
-        start(args.count)
-        sip, history = measure(args.count, out, where)
-        calls = results(where)
-        (out / "calls.json").write_text(json.dumps(calls, indent=2))
-        summary = summarize(args.count, args.mode, sip, calls, history)
-        channels = kube("exec", "deploy/asterisk", "--", "asterisk", "-rx", "core show channels count")
-        summary["channels"] = channels
-        if not channels.startswith("0 active channels"):
-            summary["passed"] = False
-            summary["errors"].append("channels still active")
-        print(json.dumps(summary, indent=2))
-        (out / "summary.json").write_text(json.dumps(summary, indent=2))
-        return 0 if summary["passed"] else 1
+        for count in counts:
+            if not trial(args, count):
+                return 1
+            kube("delete", "pod/sip-load")
+        return 0
     finally:
         for resource in ("pod/sip-load", "configmap/load-samples"):
             subprocess.run(["kubectl", "-n", "ayerf", "delete", resource, "--ignore-not-found"], check=False)

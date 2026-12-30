@@ -16,9 +16,12 @@ class TestLoad(unittest.TestCase):
                  metrics=[turn, turn], turns=2, tracks=2, status="completed",
                  queued=False, callback_requested=False, abandoned=False,
                  recovered=False, assigned=False, bad_epoch=False)
-        samples = [dict(active=1, seconds=2), dict(active=1, seconds=32)]
+        samples = [dict(active=1, seconds=2, usage=["voice-worker-0 100m 102Mi", "voice-worker-1 25m 110Mi"]),
+                   dict(active=1, seconds=32)]
         report = summarize(1, "synthetic", sip, [c], samples)
         self.assertTrue(report["passed"])
+        self.assertEqual(report["sampled_worker_pool_peaks"]["cpu_millicores"], 125)
+        self.assertEqual(report["worker_stage_ms"]["llm_ms"]["n"], 2)
         self.assertEqual(report["reply_ms"]["median"], 850)
         self.assertFalse(summarize(1, "real", sip, [c], samples)["passed"])
         for change in (dict(recovered=True), dict(ended=28), dict(tracks=1),

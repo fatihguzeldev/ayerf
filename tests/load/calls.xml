@@ -46,7 +46,7 @@
 
     ]]>
   </send>
-  <pause milliseconds="78000"/>
+  <pause/>
   <send retrans="500">
     <![CDATA[
       BYE [next_url] SIP/2.0

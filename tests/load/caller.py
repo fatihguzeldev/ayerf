@@ -82,7 +82,7 @@ class Leg:
                     turns=len(self.ends), delays_ms=(self.delays + [None, None])[:2])
 
 
-def main(count):
+def main(count, hold):
     prompts = [samples("/samples/first.ulaw"), samples("/samples/second.ulaw")]
     selector = selectors.DefaultSelector()
     legs = {n: Leg(n, selector) for n in range(2001, 2001 + count)}
@@ -93,7 +93,7 @@ def main(count):
     process = subprocess.Popen([
         "sipp", LOOPBACK + ":5068", "-i", LOOPBACK, "-p", "5069", "-ci", LOOPBACK, "-t", "u1",
         "-sf", "/load/calls.xml", "-inf", "phones.csv", "-nostdin", "-m", str(count),
-        "-l", str(count), "-r", "25", "-timeout", "120s", "-timeout_error",
+        "-l", str(count), "-r", "25", "-d", str(hold * 1000), "-timeout", f"{hold + 40}s", "-timeout_error",
     ], stdout=sys.stderr)
     start = None
     last = tick = time.monotonic()
@@ -119,4 +119,4 @@ def main(count):
 
 
 if __name__ == "__main__":
-    sys.exit(main(int(sys.argv[1])))
+    sys.exit(main(int(sys.argv[1]), int(sys.argv[2])))
