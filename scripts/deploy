@@ -7,6 +7,11 @@ set -a
 . .ayerf/secrets.env
 set +a
 export VM_IP
+prior=$(kubectl -n ayerf get secret postgres --ignore-not-found -o jsonpath='{.data.POSTGRES_PASSWORD}')
+if [[ -n $prior && "$prior" != "$(printf %s "$POSTGRES_PASSWORD" | openssl base64 -A)" ]]; then
+  echo 'This database belongs to a different installation. Restore the matching .ayerf directory.' >&2
+  exit 1
+fi
 mkdir -p .ayerf/config
 if [[ ! -f .ayerf/region.env ]]; then cp infra/asterisk/regions/local.env.example .ayerf/region.env; fi
 infra/asterisk/install.sh --region .ayerf/region.env --config-src infra/asterisk/config

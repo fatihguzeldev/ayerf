@@ -2,10 +2,19 @@
 set -euo pipefail
 umask 077
 [[ $(uname -sm) == 'Darwin arm64' ]] || { echo 'Use an Apple Silicon Mac.' >&2; exit 1; }
-for tool in limactl uv uvx kubectl helm docker python3 openssl; do
+if [[ -x /opt/homebrew/opt/openssl@3/bin/openssl ]]; then
+  export PATH=/opt/homebrew/opt/openssl@3/bin:$PATH
+fi
+for tool in brew limactl uv uvx kubectl helm docker python3 openssl clang; do
   command -v "$tool" >/dev/null || { echo "missing $tool" >&2; exit 1; }
 done
+openssl version | grep -q '^OpenSSL 3' || { echo 'Install Homebrew openssl@3.' >&2; exit 1; }
+helm version --short | grep -q '^v4' || { echo 'Use Helm 4.' >&2; exit 1; }
 docker info >/dev/null
+if [[ ! -s .ayerf/secrets.env ]] && limactl list --format '{{.Name}}' | grep -qx ayerf; then
+  echo 'The ayerf VM already exists. Use its original checkout and .ayerf/secrets.env.' >&2
+  exit 1
+fi
 if [[ ! -d /Applications/Linphone.app ]]; then brew install --cask linphone; fi
 scripts/secrets
 scripts/cluster

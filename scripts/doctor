@@ -57,3 +57,4 @@ for name in ("telephony", "asterisk", "voice", "stt", "llm", "tts", "storage"):
 workspace = client.get("/workspace")
 print(f"workspace ready, {len(workspace['numbers'])} lines, {health['workers']} workers, {health['capacity']} slots")
 PY
+infra/observability/test
