@@ -20,6 +20,11 @@ class TestLoad(unittest.TestCase):
                    dict(active=1, seconds=32)]
         report = summarize(1, "synthetic", sip, [c], samples)
         self.assertTrue(report["passed"])
+        self.assertTrue(report["two_clean_turns_in_30s"])
+        for t in (None, 32.001):
+            late = summarize(1, "synthetic", sip, [{**c, "last_reply": t}], samples)
+            self.assertTrue(late["passed"])
+            self.assertFalse(late["two_clean_turns_in_30s"])
         self.assertEqual(report["sampled_worker_pool_peaks"]["cpu_millicores"], 125)
         self.assertEqual(report["worker_stage_ms"]["llm_ms"]["n"], 2)
         self.assertEqual(report["reply_ms"]["median"], 850)
@@ -27,6 +32,7 @@ class TestLoad(unittest.TestCase):
         noisy = summarize(1, "synthetic", sip,
                           [{**c, "queued": True, "turns": 3, "seconds_to_ai": 2, "interrupted": 1}], samples)
         self.assertEqual(noisy["queued_answer_to_ai_seconds"]["median"], 2)
+        self.assertFalse(noisy["two_clean_turns_in_30s"])
         self.assertEqual(noisy["user_reports_beyond_two"], 1)
         self.assertEqual(noisy["unconfirmed_assistant_reports"], 1)
         self.assertFalse(summarize(1, "real", sip, [c], samples)["passed"])
