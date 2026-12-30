@@ -120,10 +120,6 @@ static int connect_account(LinphoneCore *core, LinphoneFactory *f, const char *u
 static int command(LinphoneCore *core, const char *host, const char *line) {
     if (refusal_test && strcmp(line, "dial 600") && strcmp(line, "status")) return -1;
     if (!strcmp(line, "status")) return 0;
-    if (!strncmp(line, "record ", 7) && (!active || linphone_call_get_state(active) == LinphoneCallStateIncomingReceived)) {
-        linphone_core_set_record_file(core, line + 7);
-        return 0;
-    }
     if (!strcmp(line, "hangup")) return active ? linphone_call_terminate(active) : 0;
     if (!strncmp(line, "dial ", 5) && registered && !active) {
         char uri[256];

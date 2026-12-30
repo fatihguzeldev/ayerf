@@ -58,15 +58,10 @@ class Controls:
         command = data.get("command")
         if self.done:
             raise ValueError
-        if (command == "dial" and before["idle"] and data.get("target") in ("101", "102", "600")) or (
-                command == "answer" and before["incoming"]):
-            path = RECORDINGS / f"{self.phone.number}-{monotonic_ns()}.wav"
-            self.phone.record_to(path)
-            self.phone.on_event("record " + path.name)
-            if command == "dial":
-                self.phone.dial(data["target"], timeout=0)
-            else:
-                self.phone.accept()
+        if command == "dial" and before["idle"] and data.get("target") in ("101", "102", "600"):
+            self.phone.dial(data["target"], timeout=0)
+        elif command == "answer" and before["incoming"]:
+            self.phone.accept()
         elif command in ("busy", "reject") and before["incoming"]:
             self.phone.reject(busy=command == "busy")
         elif command == "hangup" and not before["idle"]:

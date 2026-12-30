@@ -156,12 +156,6 @@ class Phone:
             raise ValueError("one DTMF digit required")
         self._request(f"dtmf {digit}")
 
-    def record_to(self, path):
-        path = Path(path).resolve()
-        if path.exists():
-            raise FileExistsError(path)
-        self._request(f"record {path}")
-
     def play(self, path, wait=True):
         path = Path(path).resolve()
         with wave.open(str(path), "rb") as source:
