@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="tr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="csrf-token" content="@CSRF@">
+<link rel="icon" href="data:,">
+<title>Linphone SDK</title>
+<style nonce="@NONCE@">
+:root {
+  color-scheme: light;
+  --ink: #172825;
+  --muted: #536762;
+  --surface: #f7f9f8;
+  --line: #dce5e1;
+  --accent: #007865;
+  --tint: #e1f3ed;
+  --red: #b0343d;
+  font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-variant-numeric: tabular-nums;
+  background: var(--surface);
+  color: var(--ink);
+}
+* { box-sizing: border-box }
+body { margin: auto; max-width: 400px; padding: 20px }
+h1, h2, p { margin: 0 }
+header, .controls, .number, .security, .label { display:flex; align-items:center; justify-content:space-between }
+header { border-bottom: 1px solid var(--line); padding-bottom:16px }
+h1 { font-size:17px; letter-spacing:-.5px; font-weight:650 }
+header p { font-size:13px; color:var(--muted); margin-top:2px }
+.badge, .security { font-size:12px; font-weight:600; gap:6px }
+.badge { display:flex; align-items:center; color:var(--muted) }
+.badge.live { color:var(--accent) }
+.badge::before { content:""; width:7px; height:7px; border-radius:50%; background:currentColor }
+.call { display:grid; gap:8px; text-align:center; padding:24px 0 }
+#status { color: var(--muted); font-size:14px }
+#status.active { color:var(--accent); font-weight:600 }
+.number { padding:0 8px; min-height:72px }
+#target { font-size:56px; line-height:1.1; letter-spacing:-2px; font-weight:560; margin:auto }
+button { border:0; cursor:pointer; font:inherit; color:inherit; background:none; padding:0 }
+button:disabled { cursor:default }
+button:focus-visible { outline:3px solid var(--accent); outline-offset:3px }
+.number button { width:40px; height:40px; border-radius:50%; border:1px solid var(--line); display:grid; place-items:center }
+.number button:hover { background:white }
+.security { margin:auto; min-height:20px; color:var(--muted); font-weight:500 }
+svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round }
+.security svg { width:14px; height:14px }
+.controls { gap:8px; margin-top:12px; height:46px }
+.controls button { height:100%; flex:1; display:flex; gap:8px; align-items:center; justify-content:center; border-radius:10px;
+                    font-weight:600; background:var(--accent); color:white }
+.controls button:hover { filter:brightness(.94) }
+.controls button:disabled { opacity:.6 }
+.controls .stop { background:var(--red) }
+.controls .stop svg { transform:rotate(135deg) }
+.controls .secondary { color:var(--ink); border:1px solid var(--line); background:white }
+.label { color:var(--muted); margin-bottom:8px }
+h2 { font-size:13px; font-weight:600 }
+#playing { font-size:12px; color:var(--accent) }
+#prompts { background:white; border:1px solid var(--line); border-radius:12px; overflow:hidden }
+#prompts button { min-height:44px; width:100%; display:flex; align-items:center; gap:12px; padding:10px 12px;
+                   font-size:13px; font-weight:500; text-align:left }
+#prompts button+button { border-top:1px solid var(--line) }
+#prompts svg { width:16px; height:16px; color:var(--accent); flex-shrink:0 }
+#prompts button:focus-visible { outline-offset:-3px }
+#prompts button:disabled, #prompts button:disabled svg { color:var(--muted) }
+#prompts button:not(:disabled):hover, #prompts button.speaking { background:var(--tint); color:var(--accent) }
+[role=alert] { color:var(--red); font-size:13px; margin-top:8px }
+[hidden] { display:none!important }
+@media (max-height: 590px) {
+  body { padding:12px 16px }
+  .call { padding:12px 0; gap:4px }
+  #prompts button { min-height:40px }
+}
+</style>
+<header>
+  <div><h1>Linphone SDK</h1><p id="account">Bağlanıyor…</p></div>
+  <span id="registration" class="badge">Çevrimdışı</span>
+</header>
+<main>
+  <div class="call">
+    <p id="status" role="status">Bağlanıyor…</p>
+    <div class="number">
+      <button class="choose" aria-label="Önceki numara"><svg viewBox="0 0 24 24"><path d="m14 6-6 6 6 6"/></svg></button>
+      <strong id="target">101</strong>
+      <button class="choose" aria-label="Sonraki numara"><svg viewBox="0 0 24 24"><path d="m10 6 6 6-6 6"/></svg></button>
+    </div>
+    <div class="security">
+      <svg viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 018 0v3"/></svg>
+      <span id="security">—</span>
+    </div>
+    <div class="controls">
+      <button data-command="dial" disabled>Ara</button>
+      <button data-command="answer" hidden>Yanıtla</button>
+      <button data-command="reject" class="stop" hidden>Reddet</button>
+      <button data-command="busy" class="secondary" hidden>Meşgul</button>
+      <button data-command="hangup" class="stop" hidden>Bitir</button>
+    </div>
+  </div>
+  <div class="label"><h2 id="heading">Örnek müşteri sesi</h2><span id="playing"></span></div>
+  <div id="prompts" role="group" aria-labelledby="heading"></div>
+  <p role="alert" id="error"></p>
+</main>
+<script nonce="@NONCE@">
+const el = id => document.getElementById(id)
+const csrf = document.querySelector('meta[name=csrf-token]').content
+const choices = document.querySelectorAll('.choose')
+const commands = document.querySelectorAll('[data-command]')
+const labels = {hours: 'Çalışma saatlerini sor', booking: 'Randevu iste', confirm: 'Randevuyu onayla',
+                transfer: 'Yetkiliye bağlan', shipment: 'Kargonu sorgula', human: 'Müşteriyi karşıla'}
+const handset = '<svg viewBox="0 0 24 24"><path d="M4 3h4l2 5-3 2q2 5 7 7l2-3 5 2v4q0 2-3 1C10 20 4 14 3 6q0-3 1-3Z"/></svg>'
+const play = '<svg viewBox="0 0 24 24"><path d="m7 4 12 8-12 8Z"/></svg>'
+let number = '101', state, pending = false, generation = 0
+
+for (const button of commands) {
+  if (button.dataset.command !== 'busy') button.insertAdjacentHTML('afterbegin', handset)
+  button.onclick = () => send({command:button.dataset.command, target:number})
+}
+for (const button of choices) button.onclick = () => {
+  number = number === '101' ? '102' : '101'
+  draw()
+}
+for (const [key, label] of Object.entries(labels)) {
+  const button = document.createElement('button')
+  button.dataset.prompt = key
+  button.disabled = true
+  button.innerHTML = play + label
+  button.onclick = () => send({command:'play', prompt:key})
+  el('prompts').appendChild(button)
+}
+const prompts = document.querySelectorAll('[data-prompt]')
+function draw() {
+  if (!state) return
+  const {registered, connected, incoming, idle, elapsed, remote, playing, done} = state
+  const timer = [Math.floor(elapsed / 60), elapsed % 60].map(t => String(t).padStart(2,'0')).join(':')
+  el('registration').textContent = registered && !done ? 'Kayıtlı' : 'Çevrimdışı'
+  el('registration').classList.toggle('live', registered && !done)
+  el('account').textContent = 'Dahili ' + state.number
+  el('status').textContent = done ? 'Görüşme bitti' : incoming ? 'Gelen arama' :
+    connected ? 'Görüşmede · ' + timer : idle ? 'Aranacak numara' : 'Aranıyor…'
+  el('status').classList.toggle('active', connected)
+  el('security').textContent = connected && state.srtp ? 'SIP TLS  ·  SRTP  ·  PCMU' :
+    registered && !done ? 'SIP TLS' : '—'
+  el('target').textContent = idle && !done ? number : remote || number
+  for (const button of choices) button.hidden = !idle || done
+  const actions = done ? [] : idle ? ['dial'] : incoming ? ['answer','reject','busy'] : ['hangup']
+  for (const button of commands) {
+    button.hidden = !actions.includes(button.dataset.command)
+    button.disabled = pending || !registered
+  }
+  el('heading').textContent = state.number === '1002' ? 'Örnek temsilci sesi' : 'Örnek müşteri sesi'
+  el('playing').textContent = playing ? 'Konuşuyor' : ''
+  for (const button of prompts) {
+    button.hidden = (button.dataset.prompt === 'human') !== (state.number === '1002')
+    button.classList.toggle('speaking', playing === button.dataset.prompt)
+    button.disabled = pending || !connected || Boolean(playing)
+  }
+}
+async function send(action) {
+  if (pending || state?.done) return
+  const request = ++generation
+  if (action) {
+    pending = true
+    el('error').textContent = ''
+    draw()
+  }
+  try {
+    const response = await fetch(action ? '/action' : '/state', {
+      method:'POST', headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},
+      body:JSON.stringify(action || {})
+    })
+    const data = await response.json()
+    if (request !== generation) return
+    if (!response.ok) throw Error(data.error || 'İstek reddedildi.')
+    state = data
+  } catch (error) {
+    if (request === generation) {
+      if (!action && state) state = {...state, connected:false, registered:false, idle:true}
+      el('error').textContent = error instanceof TypeError ? 'Telefon bağlantısı kesildi.' : error.message
+    }
+  } finally {
+    if (request === generation) {
+      pending = false
+      draw()
+    }
+  }
+}
+async function watch() {
+  await send()
+  if (!state?.done) setTimeout(watch, 250)
+}
+watch()
+</script>
+</html>

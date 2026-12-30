@@ -1,0 +1,175 @@
+#!/usr/bin/env python3
+"""Open a loopback-only remote control for a real Linphone SDK test account."""
+import argparse
+import hmac
+import json
+import os
+import secrets
+import signal
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Lock
+from time import monotonic, monotonic_ns
+
+from customer import speech
+from linphone import STATE, Phone
+
+PROMPTS = {
+    "hours": "Cumartesi kaça kadar açıksınız?",
+    "booking": "O zaman saat üçe randevu alabilir miyim?",
+    "confirm": "Evet, onaylıyorum.",
+    "transfer": "Bir yetkiliyle görüşmek istiyorum.",
+    "shipment": "Kargom nerede? Takip numaram bir iki üç dört beş.",
+    "human": "Merhaba, ben müşteri temsilcisi. Size nasıl yardımcı olabilirim?",
+}
+RECORDINGS = STATE / "phone"
+
+
+class Controls:
+    def __init__(self, phone, work, once):
+        self.phone = phone
+        self.work = work
+        self.once = once
+        self.done = False
+        self.engaged = False
+        self.lock = Lock()
+        self.connected_at = self.play_until = 0
+        self.prompt = None
+
+    def state(self):
+        snapshot = self.phone.status()
+        now = monotonic()
+        if not snapshot["idle"]:
+            self.engaged = True
+        elif self.engaged:
+            self.engaged = False
+            self.connected_at = self.play_until = 0
+            self.done = self.once
+        if snapshot["connected"] and not self.connected_at:
+            self.connected_at = now
+        return {
+            **snapshot, "number": self.phone.number, "remote": self.phone.remote,
+            "elapsed": int(now - self.connected_at) if self.connected_at else 0,
+            "playing": self.prompt if now < self.play_until else None, "done": self.done,
+        }
+
+    def action(self, data):
+        before = self.state()
+        command = data.get("command")
+        if self.done:
+            raise ValueError
+        if (command == "dial" and before["idle"] and data.get("target") in ("101", "102", "600")) or (
+                command == "answer" and before["incoming"]):
+            path = RECORDINGS / f"{self.phone.number}-{monotonic_ns()}.wav"
+            self.phone.record_to(path)
+            self.phone.on_event("record " + path.name)
+            if command == "dial":
+                self.phone.dial(data["target"], timeout=0)
+            else:
+                self.phone.accept()
+        elif command in ("busy", "reject") and before["incoming"]:
+            self.phone.reject(busy=command == "busy")
+        elif command == "hangup" and not before["idle"]:
+            self.phone.hangup()
+        elif command == "dtmf" and before["connected"]:
+            self.phone.dtmf()
+        elif command == "play" and before["connected"] and not before["playing"]:
+            key = data.get("prompt")
+            if not isinstance(key, str) or key not in PROMPTS:
+                raise ValueError
+            duration = self.phone.play(self.work / f"{key}.wav", wait=False)
+            self.play_until = monotonic() + duration
+            self.prompt = key
+            self.phone.on_event(f"prompt {key} {duration} {self.work.name}/{key}.wav")
+        else:
+            raise ValueError
+        return self.state()
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def respond(self, data, status=200):
+        html = isinstance(data, bytes)
+        body = data if html else json.dumps(data).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "text/html; charset=utf-8" if html else "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Content-Security-Policy", "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; "
+                         "connect-src 'self'; img-src data:; form-action 'none'; "
+                         f"style-src 'nonce-{nonce}'; script-src 'nonce-{nonce}'")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def exact(self, key, expected):
+        return self.headers.get_all(key) == [expected]
+
+    def do_GET(self):
+        if self.path != "/" or not self.exact("Host", host):
+            return self.respond({}, 404)
+        self.respond(page)
+
+    def do_POST(self):
+        if (self.path not in ("/action", "/state") or not self.exact("Host", host)
+                or not self.exact("Origin", "http://" + host)
+                or not hmac.compare_digest(self.headers.get("X-CSRF-Token", "").encode(), csrf.encode())):
+            return self.respond({}, 403)
+        if (not self.exact("Content-Type", "application/json") or "Transfer-Encoding" in self.headers
+                or not 0 < len(self.headers.get("Content-Length", "")) <= 3
+                or not self.headers.get("Content-Length", "").isdigit()
+                or not 0 < int(self.headers["Content-Length"]) <= 256):
+            return self.respond({}, 400)
+        try:
+            data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if not isinstance(data, dict):
+                return self.respond({}, 400)
+            with controls.lock:
+                result = controls.state() if self.path == "/state" else controls.action(data)
+        except ValueError:
+            return self.respond({"error": "Bu işlem şu anda yapılamıyor."}, 409)
+        except (OSError, RuntimeError):
+            return self.respond({"error": "Telefon bağlantısını kontrol edin."}, 503)
+        self.respond(result)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--number", choices=["1001", "1002"], default="1001")
+    parser.add_argument("--once", action="store_true", help="stop after the first call")
+    args = parser.parse_args()
+    os.umask(0o077)
+    port = 3003 if args.number == "1001" else 3004
+    host = f"127.0.0.1:{port}"
+    nonce, csrf = secrets.token_hex(16), secrets.token_hex(32)
+    page = Path(__file__).with_suffix(".html").read_text().replace("@NONCE@", nonce).replace("@CSRF@", csrf).encode()
+    RECORDINGS.mkdir(exist_ok=True, mode=0o700)
+    events = RECORDINGS / f"{args.number}-{monotonic_ns()}.jsonl"
+    folder = events.with_suffix("")
+    with ThreadingHTTPServer(("127.0.0.1", port), Handler) as server:
+        folder.mkdir()
+        server.timeout = .15
+        for name, line in PROMPTS.items():
+            speech(folder / f"{name}.wav", line)
+        with events.open("x") as output:
+            def log(event):
+                print(json.dumps({"time_ns": monotonic_ns(), "event": event}), file=output, flush=True)
+
+            with Phone(args.number, on_event=log) as phone:
+                controls = Controls(phone, folder, args.once)
+                print(f"Linphone SDK {args.number} http://{host}/ {events}", flush=True)
+                signal.signal(signal.SIGTERM, signal.default_int_handler)
+                try:
+                    while not controls.done:
+                        server.handle_request()
+                        with controls.lock:
+                            controls.state()
+                    # Allow the page to see the terminal state after a remote hangup.
+                    until = monotonic() + .6
+                    while monotonic() < until:
+                        server.handle_request()
+                except KeyboardInterrupt:
+                    pass

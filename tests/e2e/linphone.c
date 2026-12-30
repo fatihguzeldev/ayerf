@@ -28,6 +28,13 @@ static void changed(LinphoneCore *core, LinphoneCall *call, LinphoneCallState st
         return;
     }
     active = call;
+    if (state == LinphoneCallStateIncomingReceived || state == LinphoneCallStateOutgoingInit) {
+        const LinphoneAddress *address = linphone_call_get_remote_address(call);
+        const char *number = address ? linphone_address_get_username(address) : NULL;
+        if (number && *number && strlen(number) <= 15 && strspn(number, "0123456789") == strlen(number)) {
+            printf("remote %s\n", number);
+        }
+    }
     if (state == LinphoneCallStateStreamsRunning) {
         const LinphoneCallParams *params = linphone_call_get_current_params(call);
         const LinphonePayloadType *codec = linphone_call_params_get_used_audio_payload_type(params);
@@ -113,6 +120,10 @@ static int connect_account(LinphoneCore *core, LinphoneFactory *f, const char *u
 static int command(LinphoneCore *core, const char *host, const char *line) {
     if (refusal_test && strcmp(line, "dial 600") && strcmp(line, "status")) return -1;
     if (!strcmp(line, "status")) return 0;
+    if (!strncmp(line, "record ", 7) && (!active || linphone_call_get_state(active) == LinphoneCallStateIncomingReceived)) {
+        linphone_core_set_record_file(core, line + 7);
+        return 0;
+    }
     if (!strcmp(line, "hangup")) return active ? linphone_call_terminate(active) : 0;
     if (!strncmp(line, "dial ", 5) && registered && !active) {
         char uri[256];

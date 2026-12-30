@@ -47,6 +47,7 @@ class Phone:
         self.on_event = on_event
         self.events = []
         self.proc = None
+        self.remote = None
 
     def __enter__(self):
         return self.register()
@@ -95,6 +96,8 @@ class Phone:
                     raise RuntimeError(f"{command.split()[0]} rejected (call state {state})")
                 return {"registered": bool(registered), "state": state, "incoming": state == 1,
                             "connected": state == 8 and bool(secure), "idle": state == 0, "srtp": bool(secure)}
+            if line.startswith("remote "):
+                self.remote = line.split()[1]
             if line.startswith(("call ", "registration ", "media ", "error ")):
                 self.events.append((monotonic(), line))
                 if self.on_event:
@@ -152,6 +155,12 @@ class Phone:
         if str(digit) not in list("0123456789*#"):
             raise ValueError("one DTMF digit required")
         self._request(f"dtmf {digit}")
+
+    def record_to(self, path):
+        path = Path(path).resolve()
+        if path.exists():
+            raise FileExistsError(path)
+        self._request(f"record {path}")
 
     def play(self, path, wait=True):
         path = Path(path).resolve()
